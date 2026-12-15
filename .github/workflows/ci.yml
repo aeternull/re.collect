@@ -47,6 +47,7 @@ jobs:
           set -eu
           python3 tools/build_release.py /tmp/first
           (cd /tmp/first && sha256sum -c SHA256SUMS)
+          cat /tmp/first/SHA256SUMS
           tar -xzf /tmp/first/*.tar.gz -C /tmp
           python3 /tmp/re_collect-*/tools/build_release.py /tmp/second
           diff -r /tmp/first /tmp/second
