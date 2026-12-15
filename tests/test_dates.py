@@ -26,6 +26,19 @@ class DateTests(unittest.TestCase):
             self.assertIsNone(self.date(name=name).instant)
         self.assertIsNone(self.date({'CreateDate':'2020:01:01 00:00:00'}).instant)
 
+    def test_strict_clock_ranges(self):
+        for clock in ("24:00:00", "25:00:00", "23:60:00", "23:59:60"):
+            with self.subTest(clock=clock):
+                name = "IMG_20260101_" + clock.replace(":", "")
+                self.assertIsNone(self.date(name=name).instant)
+                tags = {"ExifIFD:DateTimeOriginal": "2026:01:01 " + clock}
+                self.assertIsNone(self.date(tags).instant)
+                video = {"Keys:CreationDate": "2026-01-01T" + clock + ".000Z"}
+                self.assertIsNone(self.date(video, video=True).instant)
+                fallback = self.date(tags, "IMG_20260101_235959.jpg")
+                self.assertEqual(fallback.source, "filename")
+                self.assertEqual(fallback.instant.isoformat(), "2026-01-01T23:59:59+02:00")
+
     def test_photo_priority(self):
         tags = {'ExifIFD:DateTimeOriginal':'2020:01:01 01:00:00',
                 'ExifIFD:OffsetTimeOriginal':'+05:00',
