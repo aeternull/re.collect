@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for incoming media every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+AccuracySec=15s
+Unit=re.collect.service
+
+[Install]
+WantedBy=timers.target

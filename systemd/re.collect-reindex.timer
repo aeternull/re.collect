@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the media index weekly
+
+[Timer]
+OnCalendar=Mon *-*-* 00:02:30
+Persistent=true
+Unit=re.collect-reindex.service
+
+[Install]
+WantedBy=timers.target

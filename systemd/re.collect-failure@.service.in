@@ -1,0 +1,15 @@
+[Unit]
+Description=Report failure of %i
+
+[Service]
+Type=oneshot
+@IDENTITY@
+UMask=0007
+NoNewPrivileges=yes
+KillMode=control-group
+TimeoutStartSec=60s
+TimeoutStopSec=5s
+StandardInput=null
+StandardOutput=null
+StandardError=null
+ExecStart=@HANDLER@ %i

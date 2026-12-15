@@ -1,0 +1,7 @@
+include LICENSE README.md CHANGELOG.md DEPLOYMENT.md config.example.toml RELEASE_NOTES.md
+include install.sh uninstall.sh
+include systemd/*.in systemd/*.timer systemd/*.sh
+include tools/build_release.py tools/deploy.py tools/compatibility_probe.py tools/notify_example.py
+include tests/__init__.py tests/timing.py tests/test_*.py
+exclude SPEC.md AGENTS.md config.toml re.collect.zip
+global-exclude *.py[cod] *.sqlite* *.db *.log import.lock

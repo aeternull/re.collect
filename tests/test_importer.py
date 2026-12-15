@@ -1,0 +1,302 @@
+"""Full live CLI runs against disposable media and state."""
+
+import base64
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+import errno
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from re_collect import archive, database, recovery, storage
+from re_collect.cli import main
+from re_collect.config import load_config
+from re_collect.metadata import Analysis
+from tests.test_read_optimization import descriptors, observe
+from tests.test_storage import DATA, SOURCE, TARGET, claims, sandbox, stop_at
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+                       "+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+
+@contextmanager
+def fresh():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        config = base / "config.toml"
+        config.write_text(f'''[paths]
+incoming="{base}/in"
+archive="{base}/archive"
+rejected="{base}/reject"
+database="{base}/state/index.db"
+[logging]
+error_file="{base}/log/errors.log"
+[import]
+readiness="atomic"
+timezone="UTC"
+[categories.photos]
+destination="."
+[[hooks.post_import]]
+id="pending"
+command=["/bin/true"]
+''')
+        cfg = load_config(config)
+        for root in (cfg.incoming / SOURCE.parent, cfg.archive, cfg.rejected):
+            root.mkdir(parents=True)
+        yield cfg
+
+
+def jpeg(fds, runner):
+    return {fd: {"File:FileType": "JPEG", "ExifIFD:DateTimeOriginal": "2024:01:02 03:04:05"}
+            for fd in fds}
+
+
+class RunTests(unittest.TestCase):
+    def invoke(self, cfg, expected=0):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["run", "--config", str(cfg.source), "--json"])
+        self.assertEqual(code, expected, err.getvalue())
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["exit_code"], expected)
+        return result, err.getvalue()
+
+    def test_read_budgets_and_descriptor_lifetime(self):
+        for outcome, reads in (("imported", 4), ("undated", 4), ("rejected", 4), ("duplicate", 3)):
+            with self.subTest(outcome=outcome), fresh() as cfg:
+                data = DATA * 1024
+                source = cfg.incoming / SOURCE
+                source.write_bytes(data)
+                tags = {"File:FileType": "JPEG"}
+                if outcome == "rejected":
+                    tags = {"File:FileType": "PDF"}
+                if outcome == "imported":
+                    tags["ExifIFD:DateTimeOriginal"] = "2024:01:02 03:04:05"
+                if outcome == "duplicate":
+                    (cfg.archive / "existing.jpg").write_bytes(data)
+                    with database.writer(cfg) as db:
+                        archive.reconcile(db, cfg)
+                before = descriptors()
+                with patch("re_collect.scanner.extract",
+                           side_effect=lambda fds, runner: {fd: tags for fd in fds}), observe(len(data)) as stats:
+                    result, _ = self.invoke(cfg)
+                self.assertEqual(descriptors(), before)
+                self.assertEqual(stats, {"bytes": reads * len(data), "hashes": reads})
+                self.assertEqual(result["counts"], {outcome: 1})
+                self.assertFalse(source.exists())
+                root = cfg.rejected if outcome == "rejected" else cfg.archive
+                self.assertEqual((root / result["files"][0]["destination"]).read_bytes(), data)
+                with database.readonly(cfg) as db:
+                    self.assertEqual(db.execute("SELECT pending FROM hook_state").fetchall(),
+                                     [(1,)] if outcome in ("imported", "undated") else [])
+
+    @unittest.skipUnless(shutil.which("exiftool"), "ExifTool unavailable")
+    def test_real_tool_first_index_and_within_batch_duplicate(self):
+        with fresh() as cfg:
+            first = cfg.incoming / SOURCE.parent / "IMG_20240102_030405.bad"
+            first.write_bytes(PNG)
+            second = cfg.incoming / "bob/photos/image.png"
+            second.parent.mkdir(parents=True)
+            second.write_bytes(PNG)
+            existing = cfg.archive / "old.jpg"
+            existing.write_bytes(DATA)
+            sizes = []
+            read = os.read
+
+            def counted(fd, length):
+                block = read(fd, length)
+                info = os.fstat(fd)
+                if stat.S_ISREG(info.st_mode) and info.st_size == len(PNG):
+                    sizes.append(len(block))
+                return block
+
+            with patch("os.read", counted):
+                result, log = self.invoke(cfg)
+            self.assertEqual(sum(sizes), 7 * len(PNG))
+            self.assertEqual([r["outcome"] for r in result["files"]], ["imported", "duplicate"])
+            self.assertIn("corrected extension .png", log)
+            self.assertEqual((cfg.archive / TARGET.with_suffix(".png")).read_bytes(), PNG)
+            with database.readonly(cfg) as db:
+                self.assertEqual(database.statistics(db)["files"], 2)
+                self.assertEqual(db.execute("SELECT pending FROM hook_state").fetchall(), [(1,)])
+
+    def test_idle_first_and_repeat_then_first_ready(self):
+        with fresh() as cfg:
+            (cfg.archive / "old.jpg").write_bytes(DATA)
+            with patch("re_collect.scanner.extract") as tool, patch.object(archive, "_walk") as walk:
+                for _ in range(2):
+                    result, log = self.invoke(cfg)
+                    self.assertFalse(result["files"])
+                    self.assertNotIn("INFO", log)
+                tool.assert_not_called()
+                walk.assert_not_called()
+            with database.readonly(cfg) as db:
+                self.assertFalse(database.statistics(db)["initialized"])
+            (cfg.incoming / SOURCE).write_bytes(DATA)
+            with patch("re_collect.scanner.extract", jpeg):
+                result, _ = self.invoke(cfg)
+                self.assertEqual(result["counts"], {"duplicate": 1})
+                with patch.object(archive, "reconcile") as index:
+                    self.invoke(cfg)
+                    index.assert_not_called()
+
+    def test_replay_before_replacement_without_second_index(self):
+        with sandbox() as cfg:
+            stop_at(cfg, "PUBLISHED")
+            (cfg.incoming / SOURCE).write_bytes(DATA)
+            with patch("re_collect.scanner.extract", jpeg), patch.object(archive, "reconcile") as index:
+                result, _ = self.invoke(cfg)
+                index.assert_not_called()
+            self.assertTrue(result["files"][0]["recovered"])
+            self.assertEqual(result["counts"], {"recovered": 1, "imported": 1, "duplicate": 1})
+            self.assertFalse(claims(cfg))
+            self.assertEqual((cfg.archive / TARGET).read_bytes(), DATA)
+
+    def test_idle_replay_without_tool(self):
+        with sandbox() as cfg:
+            stop_at(cfg, "RECORDED")
+            with patch("re_collect.scanner.extract") as scan, patch("re_collect.metadata.extract") as tool:
+                result, _ = self.invoke(cfg)
+                scan.assert_not_called()
+                tool.assert_not_called()
+            self.assertEqual(result["counts"]["recovered"], 1)
+            self.assertFalse(claims(cfg))
+
+    def test_live_failure_and_recovery_conflict_allow_independent_work(self):
+        with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            first = cfg.incoming / SOURCE
+            first.write_bytes(DATA)
+            other = first.with_name("z.jpg")
+            other.write_bytes(b"other")
+            original = recovery.Transfer.stage
+
+            def stage(transfer):
+                if transfer.op.source == str(SOURCE):
+                    raise PermissionError(errno.EACCES, "local conflict")
+                return original(transfer)
+
+            with patch.object(recovery.Transfer, "stage", stage):
+                for i in range(2):
+                    result, _ = self.invoke(cfg, 1)
+                    self.assertEqual(result["counts"], {"error": 1, "imported": 1})
+                    self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
+                    self.assertFalse(other.exists())
+                    if not i:
+                        other.write_bytes(b"next")
+            result, _ = self.invoke(cfg)
+            self.assertEqual(result["counts"]["recovered"], 1)
+            self.assertEqual((cfg.archive / TARGET).read_bytes(), DATA)
+
+    def test_busy_or_unavailable_logging(self):
+        with fresh() as cfg:
+            path = cfg.incoming / SOURCE
+            path.write_bytes(DATA)
+            with database.writer(cfg):
+                self.invoke(cfg, 3)
+                self.assertFalse(cfg.logging.error_file.exists())
+            with patch("re_collect.logging_setup.WarningLog._open", side_effect=OSError("log offline")):
+                _, log = self.invoke(cfg, 1)
+                self.assertIn("log offline", log)
+            self.assertEqual(path.read_bytes(), DATA)
+
+    def test_analysis_error_and_escaped_rejection(self):
+        with fresh() as cfg:
+            path = cfg.incoming / SOURCE
+            path.write_bytes(DATA)
+            bad = path.with_name("bad\n\udcff")
+            bad.touch()
+            with patch("re_collect.scanner.extract", side_effect=lambda fds, runner:
+                       {fd: Analysis("error", "tool error") for fd in fds}):
+                result, log = self.invoke(cfg, 1)
+            self.assertEqual(result["counts"], {"error": 1, "rejected": 1})
+            self.assertTrue(path.exists())
+            self.assertTrue((cfg.rejected / bad.relative_to(cfg.incoming)).exists())
+            self.assertIn(r"bad\n\udcff", log)
+            self.assertIn("tool error", cfg.logging.error_file.read_text())
+
+    def test_durability_error_stops_batch_and_next_run(self):
+        with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            path = cfg.incoming / SOURCE
+            path.write_bytes(DATA)
+            second = path.with_name("z.jpg")
+            second.write_bytes(b"independent")
+            with patch.object(storage, "copy_bytes", side_effect=OSError(errno.EIO, "write failed")):
+                self.invoke(cfg, 1)
+            _, log = self.invoke(cfg, 1)
+            self.assertIn("Uncertain durability", log)
+            self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
+            self.assertEqual(second.read_bytes(), b"independent")
+
+    def test_signals_finish_one_file_and_release_lock(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sig=sig), fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+                first = cfg.incoming / SOURCE
+                first.write_bytes(DATA)
+                second = first.with_name("z.jpg")
+                second.write_bytes(b"independent")
+                original = storage.copy_bytes
+                handler = signal.getsignal(sig)
+
+                def interrupt(*args):
+                    os.kill(os.getpid(), sig)
+                    return original(*args)
+
+                with patch.object(storage, "copy_bytes", interrupt):
+                    self.invoke(cfg, 128 + sig)
+                self.assertEqual(signal.getsignal(sig), handler)
+                self.assertEqual((cfg.archive / TARGET).read_bytes(), DATA)
+                self.assertTrue(second.exists())
+                self.invoke(cfg)
+                self.assertFalse(second.exists())
+
+    def test_signal_during_first_index_leaves_uninitialized_state(self):
+        with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            source = cfg.incoming / SOURCE
+            source.write_bytes(DATA)
+            (cfg.archive / "old.jpg").write_bytes(DATA)
+            original = archive.hash_file
+
+            def interrupt(*args):
+                os.kill(os.getpid(), signal.SIGTERM)
+                return original(*args)
+
+            with patch.object(archive, "hash_file", interrupt):
+                self.invoke(cfg, 143)
+            with database.readonly(cfg) as db:
+                self.assertFalse(database.statistics(db)["initialized"])
+            self.assertEqual(source.read_bytes(), DATA)
+            result, _ = self.invoke(cfg)
+            self.assertEqual(result["counts"], {"duplicate": 1})
+
+    def test_signal_between_metadata_batches(self):
+        with fresh() as cfg:
+            for i in range(33):
+                (cfg.incoming / SOURCE.parent / str(i)).write_bytes(DATA)
+
+            def interrupt(fds, runner):
+                os.kill(os.getpid(), signal.SIGINT)
+                return jpeg(fds, runner)
+
+            with patch("re_collect.scanner.extract", side_effect=interrupt) as tool:
+                self.invoke(cfg, 130)
+            self.assertEqual(tool.call_count, 1)
+            self.assertEqual(len(list((cfg.incoming / SOURCE.parent).iterdir())), 33)
+
+    def test_too_young_and_unknown_do_not_trigger_index_or_tool(self):
+        with fresh() as cfg:
+            cfg.source.write_text(cfg.source.read_text().replace(
+                'readiness="atomic"', 'min_file_age=3600'))
+            (cfg.incoming / SOURCE).write_bytes(DATA)
+            (cfg.incoming / "alice/unknown").mkdir()
+            with patch("re_collect.scanner.extract") as tool, patch.object(archive, "_walk") as walk:
+                result, log = self.invoke(cfg)
+            tool.assert_not_called()
+            walk.assert_not_called()
+            self.assertEqual(result["counts"], {"deferred": 1, "ignored": 1})
+            self.assertNotIn("INFO", log)

@@ -1,0 +1,15 @@
+[Unit]
+Description=re.collect @JOB@
+@FAILURE@
+
+[Service]
+Type=oneshot
+@IDENTITY@
+UMask=0007
+NoNewPrivileges=yes
+KillMode=control-group
+SendSIGKILL=yes
+TimeoutStartSec=infinity
+TimeoutStopSec=30min
+SuccessExitStatus=3 130 143 SIGINT SIGTERM
+ExecStart=@EXEC@

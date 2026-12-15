@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "re.collect"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Linux media archive importer with verified storage and crash recovery"
+readme = "README.md"
+license = {file = "LICENSE"}
+dependencies = []
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+]
+
+[project.urls]
+Repository = "https://github.com/aeternull/re.collect"
+
+[project.scripts]
+"re.collect" = "re_collect.cli:main"
+
+[tool.setuptools]
+packages = ["re_collect"]
