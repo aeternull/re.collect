@@ -75,5 +75,5 @@ sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.to
     publications separately. Never restore only SQLite, delete import.lock or overwrite
     new media. On a first deployment without a prior version leave jobs disabled.
 
-See [offline recovery](README.md#offline-recovery-procedure) and
-[service behavior](README.md#systemd-operation) for details.
+See [offline recovery](docs/USER_GUIDE.md#offline-recovery-procedure) and
+[service behavior](docs/USER_GUIDE.md#systemd-operation) for details.

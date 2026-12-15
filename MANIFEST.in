@@ -1,4 +1,5 @@
 include LICENSE README.md CHANGELOG.md DEPLOYMENT.md config.example.toml RELEASE_NOTES.md
+include docs/USER_GUIDE.md
 include install.sh uninstall.sh
 include systemd/*.in systemd/*.timer systemd/*.sh
 include tools/build_release.py tools/deploy.py tools/compatibility_probe.py tools/notify_example.py

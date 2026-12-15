@@ -21,7 +21,7 @@ formats, corrects extensions and separates undated and rejected files.
 **A live run removes successfully archived sources and verified incoming
 duplicates.** Deduplication uses SHA-256 within each category. Publication
 uses an independently verified copy and persistent recovery records. Stop
-and inspect uncertain storage failures using the [recovery procedure](README.md#offline-recovery-procedure).
+and inspect uncertain storage failures using the [recovery procedure](docs/USER_GUIDE.md#offline-recovery-procedure).
 
 ## Operating limits
 
@@ -35,4 +35,4 @@ and inspect uncertain storage failures using the [recovery procedure](README.md#
 - Linux filesystem capabilities vary by mount. Validate each deployment before
   enabling timers. Never delete import.lock during routine operation.
 
-See the [changelog](CHANGELOG.md) and [operator guide](README.md).
+See the [changelog](CHANGELOG.md) and [operator guide](docs/USER_GUIDE.md).

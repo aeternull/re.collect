@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Fixed ZIP-compatible epoch. The release date belongs in the changelog.
 EPOCH = 946684800
 INPUTS = ("LICENSE", "pyproject.toml", "MANIFEST.in", "README.md", "CHANGELOG.md", "DEPLOYMENT.md",
-          "RELEASE_NOTES.md", "config.example.toml", "install.sh", "uninstall.sh",
+          "RELEASE_NOTES.md", "docs/USER_GUIDE.md", "config.example.toml", "install.sh", "uninstall.sh",
           "re_collect/*.py", "tools/build_release.py", "tools/deploy.py",
           "tools/compatibility_probe.py", "tools/notify_example.py", "systemd/*.in",
           "systemd/*.timer", "systemd/*.sh", "tests/__init__.py", "tests/timing.py",
