@@ -1,6 +1,6 @@
 # re.collect release notes
 
-## 0.2.0 — Unreleased
+## 0.2.0
 
 This update changes installation paths and release packaging. The CLI
 remains `re.collect`. The archive layout, media verification rules and

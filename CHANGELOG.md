@@ -1,6 +1,6 @@
 # re.collect changelog
 
-## Unreleased — Planned for 0.2.0
+## 0.2.0
 
 - Standardize system and XDG directories, systemd units and internal storage markers while retaining the `re.collect` CLI.
 - Reject incompatible legacy installations rather than automatically migrating operational state.
