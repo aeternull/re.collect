@@ -10,7 +10,7 @@ import stat
 import time
 from typing import Callable
 
-from .config import Config, RESERVED
+from .config import Config, MARKER, RESERVED
 from .filesystem import check_mounts, directory, read_regular, same_mount
 from .metadata import Analysis, BATCH_SIZE, classify, extract, run_exiftool
 
@@ -161,7 +161,7 @@ def scan(cfg: Config, *, clock=time.time_ns, wait=time.sleep, runner=run_exiftoo
     if "incoming" in cfg.storage_identity:
         token = cfg.storage_identity["incoming"].encode()
         try:
-            marker = read_regular(cfg.incoming / ".re.collect.identity", len(token) + 2)
+            marker = read_regular(cfg.incoming / MARKER, len(token) + 2)
             if marker not in (token, token + b"\n"):
                 return [Finding(Path("."), Analysis("error", "Incoming storage identity mismatch"))]
         except (OSError, ValueError) as exc:

@@ -1,4 +1,7 @@
-# Debian 12 Incus deployment checklist — re.collect 0.1.0
+# Debian 12 Incus deployment checklist — re.collect
+
+Use the checklist shipped with your source tree. The paths below apply to the
+`re-collect` directory layout.
 
 **All boxes require target verification.** The offline test suite does not certify
 Incus mappings, storage durability, real hooks, systemd dispatch or alert delivery.
@@ -18,17 +21,17 @@ clone for crash, missing-storage, service-failure and cgroup tests.
    Verify the www-data account and group. From the extracted source tree run
    `sudo ./install.sh --system --service-user www-data --service-group www-data --systemd`.
    Add `--on-failure /absolute/path/to/alert` only with a tested independent receiver.
-   Confirm `/usr/local/bin/re.collect --version` reports 0.1.0.
+   Confirm `/usr/local/bin/re.collect --version` matches the reviewed source version.
 4. [ ] **Check access.** Compare host and container UID/GID mappings, id, stat and
    getfacl. Verify parent traversal and write access, default ACL and setgid inheritance,
-   private writable /var/lib/re.collect and /var/log/re.collect. Do not recursively
+   private writable /var/lib/re-collect and /var/log/re-collect. Do not recursively
    change ownership or ACLs. Verify typical media modes 0660 and 2770 with UMask=0007.
 5. [ ] **Run the probe as the service account.** Prepare four absolute scratch parents
    with representative storage and ACLs outside live trees. Substitute those paths below.
    Review the printed UID, GID, capabilities, ACLs and modes as well as PASS.
 
 ~~~sh
-sudo -u www-data -- /usr/bin/python3 -I -B /usr/local/libexec/re.collect/compatibility_probe.py \
+sudo -u www-data -- /usr/bin/python3 -I -B /usr/local/libexec/re-collect/compatibility_probe.py \
   /scratch/incoming /scratch/archive /scratch/rejected /scratch/state
 ~~~
 
@@ -37,18 +40,18 @@ sudo -u www-data -- /usr/bin/python3 -I -B /usr/local/libexec/re.collect/compati
    video, a duplicate, an undated file and an empty file. Run scan, dry-run, run twice,
    check and info. Compare SHA-256 with retained copies and inspect resulting modes.
    Never point a second database at the live archive.
-7. [ ] **Review the live configuration.** Prepare /etc/re.collect/config.toml from
+7. [ ] **Review the live configuration.** Prepare /etc/re-collect/config.toml from
    the example only for a new installation. Verify root ownership and group readability
    (e.g. 0640), timezone, categories, readiness, upload exclusions and identity tokens.
-   Confirm /var/lib/re.collect/index.sqlite3 and /var/log/re.collect/errors.log.
+   Confirm /var/lib/re-collect/index.sqlite3 and /var/log/re-collect/errors.log.
    Use the same config and account for all commands. Validate mount drop-ins on both jobs.
 8. [ ] **Initialize and preview.** After verifying production bindings, run the commands
    below. Investigate every unexpected plan, missing file or nonzero exit before importing.
 
 ~~~sh
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml reindex
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml check
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml run --dry-run --json
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml reindex
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml check
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml run --dry-run --json
 ~~~
 
 9. [ ] **Integrate hooks.** Test each real gallery script as www-data with test output.
@@ -62,7 +65,7 @@ sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.to
     of the original lock. Check OnFailure on a forced failure, silence on busy/idle
     and safe refusal of wrong mounts. Exercise persistent timers across a restart.
 11. [ ] **Activate only after approval.** On the target, run `sudo systemctl daemon-reload`,
-    then `sudo systemctl enable --now re.collect.timer re.collect-reindex.timer`.
+    then `sudo systemctl enable --now re-collect.timer re-collect-reindex.timer`.
     A missed event can run immediately. Resume uploads in a controlled batch.
 12. [ ] **Monitor.** Inspect list-timers, journalctl for both services, errors.log, info,
     check, hooks status, duplicate counts, storage capacity and the first weekly index.

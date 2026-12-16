@@ -142,7 +142,7 @@ it on separate scratch directories matching each real filesystem and ACL policy.
 
 ```sh
 mkdir "$demo/probe"
-python3 -I -B "$HOME/.local/libexec/re.collect/compatibility_probe.py" \
+python3 -I -B "$HOME/.local/libexec/re-collect/compatibility_probe.py" \
   "$demo/probe" "$demo/probe" "$demo/probe" "$demo/probe"
 ```
 

@@ -98,7 +98,7 @@ def _walk(cfg: Config, staging: list[str] | None = None) -> Iterator[tuple[str, 
                 if name in RESERVED:
                     continue
                 path = relative / name
-                if staging is not None and re.fullmatch(r"\.re\.collect-[0-9a-f]{32}\.tmp", name):
+                if staging is not None and re.fullmatch(r"\.re_collect-[0-9a-f]{32}\.tmp", name):
                     staging.append(str(path))
                 entry = os.stat(name, dir_fd=listing, follow_symlinks=False)
                 if stat.S_ISDIR(entry.st_mode):

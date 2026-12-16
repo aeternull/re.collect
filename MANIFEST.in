@@ -3,6 +3,6 @@ include docs/USER_GUIDE.md
 include install.sh uninstall.sh
 include systemd/*.in systemd/*.timer systemd/*.sh
 include tools/build_release.py tools/deploy.py tools/compatibility_probe.py tools/notify_example.py
-include tests/__init__.py tests/timing.py tests/test_*.py
+include tests/__init__.py tests/ci.py tests/timing.py tests/test_*.py
 exclude SPEC.md AGENTS.md config.toml re.collect.zip
 global-exclude *.py[cod] *.sqlite* *.db *.log import.lock

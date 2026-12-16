@@ -132,7 +132,7 @@ class ScannerTests(Incoming):
     def test_identity(self):
         self.cfg = replace(self.cfg, storage_identity={'incoming':'token'})
         self.assertEqual(self.analyze()[0].analysis.status, 'error')
-        (self.cfg.incoming/'.re.collect.identity').write_text('token\n')
+        (self.cfg.incoming/'.re_collect.identity').write_text('token\n')
         self.assertFalse(self.analyze())
 
     def test_bad_batch(self):

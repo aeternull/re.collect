@@ -4,8 +4,8 @@
 incoming = "/mnt/incoming"
 archive = "/mnt/memories"
 rejected = "/mnt/rejected"
-# The lock is derived automatically as /var/lib/re.collect/import.lock.
-database = "/var/lib/re.collect/index.sqlite3"
+# The lock is derived automatically as /var/lib/re-collect/import.lock.
+database = "/var/lib/re-collect/index.sqlite3"
 
 # Optional pre-provisioned storage tokens. Enable only with matching files.
 # [storage_identity]
@@ -31,7 +31,7 @@ destination = "private"
 
 [logging]
 level = "INFO"
-error_file = "/var/log/re.collect/errors.log"
+error_file = "/var/log/re-collect/errors.log"
 max_bytes = 5242880
 backup_count = 5
 
@@ -51,5 +51,5 @@ command = ["/usr/local/bin/update-piwigo"]
 # Optional. Install a trusted foreground JSON consumer before enabling this entry.
 [[hooks.post_run]]
 id = "notify"
-command = ["/usr/local/bin/re.collect-notify"]
+command = ["/usr/local/bin/re-collect-notify"]
 timeout = 60

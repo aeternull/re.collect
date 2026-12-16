@@ -14,6 +14,7 @@ import.lock
 # Local archives, scratch environments and generated packaging metadata
 /.local-archives/
 /re.collect.zip
+/re_collect.zip
 /.eggs/
 /venv/
 .pytest_cache/
@@ -26,7 +27,7 @@ htmlcov/
 *.sqlite-*
 *.sqlite3-*
 .processing/
-.re.collect-*.tmp
+.re_collect-*.tmp
 .env
 .env.*
 *.pem

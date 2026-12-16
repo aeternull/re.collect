@@ -139,7 +139,7 @@ def main():
         for path in vars(args).values():
             check(path.is_absolute() and path.resolve(strict=True) == path, "Unsafe scratch path")
             roots.append(Path(stack.enter_context(tempfile.TemporaryDirectory(
-                dir=path, prefix="re.collect-probe-"))))
+                dir=path, prefix="re_collect-probe-"))))
         incoming, archive, rejected, state = roots
         state_probe(stack, state)
         data = os.urandom(65536)

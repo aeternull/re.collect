@@ -91,7 +91,7 @@ class SafetyTests(unittest.TestCase):
     def test_first_dry_run_checks_rejected_volume(self):
         with fresh() as cfg:
             (cfg.incoming / SOURCE).touch()
-            (cfg.rejected / ".re.collect.identity").write_text("wrong")
+            (cfg.rejected / ".re_collect.identity").write_text("wrong")
             with self.assertRaisesRegex(database.StateError, "identity"):
                 naming.dry_run(replace(cfg, storage_identity={"rejected": "expected"}))
             self.assertFalse(cfg.database.exists())
@@ -106,7 +106,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_maintenance_refuses_active_default_or_custom_writer(self):
         stage = self.stage
         stage.invoke()
-        for directory in ("var/lib/re.collect", "custom/db"):
+        for directory in ("var/lib/re-collect", "custom/db"):
             parent = stage.root / directory
             parent.mkdir(exist_ok=True, parents=True)
             if directory == "custom/db":
@@ -133,5 +133,5 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_weekly_job_is_between_import_ticks(self):
         self.stage.invoke("--systemd")
-        text = (self.stage.units / "re.collect-reindex.timer").read_text()
+        text = (self.stage.units / "re-collect-reindex.timer").read_text()
         self.assertIn("OnCalendar=Mon *-*-* 00:02:30", text)

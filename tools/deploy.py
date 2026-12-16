@@ -23,7 +23,8 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parents[1]
 UNITS = SOURCE / "systemd"
-NAME = "re.collect"
+CLI = "re.collect"
+NAME = "re-collect"
 
 
 def require(ok, message):
@@ -123,13 +124,13 @@ def services(paths, identity, handler):
                        f'{quote(paths["config"])}')
         text = (UNITS / "job.service.in").read_text()
         text = text.replace("@JOB@", job).replace("@FAILURE@",
-            "OnFailure=re.collect-failure@%n.service" if handler else "")
+            "OnFailure=re-collect-failure@%n.service" if handler else "")
         result[base + ".service"] = text.replace("@IDENTITY@", identity).replace("@EXEC@", command).encode()
         result[base + ".timer"] = (UNITS / (base + ".timer")).read_bytes()
     result["retry"] = (UNITS / "reindex.sh").read_bytes()
     if handler:
-        text = (UNITS / "re.collect-failure@.service.in").read_text()
-        result["re.collect-failure@.service"] = text.replace("@IDENTITY@", identity).replace(
+        text = (UNITS / "re-collect-failure@.service.in").read_text()
+        result["re-collect-failure@.service"] = text.replace("@IDENTITY@", identity).replace(
             "@HANDLER@", quote(absolute(handler))).encode()
     return result
 
@@ -173,6 +174,28 @@ def deploy(opts):
         _deploy(opts, stack)
 
 
+def reject_incompatible(staged, units, folders):
+    """Only inspect the selected installation scope, including dangling links."""
+    for folder in folders:
+        old = staged(folder.with_name("re.collect"))
+        check_dirs(old)
+        if old.exists() and any(old.iterdir()):
+            raise ValueError(f"Incompatible installation at {old}. Preserve data and install cleanly.")
+
+    directory = staged(units)
+    check_dirs(directory)
+    if not directory.exists():
+        return
+    for entry in directory.iterdir():
+        if entry.name.startswith(("re.collect.", "re.collect-")):
+            raise ValueError(f"Incompatible systemd entry {entry}. Retire old units first.")
+        if entry.name.endswith((".wants", ".requires")):
+            check_dirs(entry)
+            for link in entry.iterdir():
+                if link.name in ("re.collect.timer", "re.collect-reindex.timer"):
+                    raise ValueError(f"Incompatible timer {link}. Disable old timers first.")
+
+
 def _deploy(opts, stack):
     root = absolute(opts.destdir)
     system = opts.system
@@ -184,15 +207,18 @@ def _deploy(opts, stack):
     logs = (Path("/var/log") if system else xdg("XDG_STATE_HOME", ".local/state")) / NAME
     units = Path("/etc/systemd/system") if system else config.parent / "systemd/user"
     share = prefix / "libexec" / NAME
-    paths = dict(cli=prefix / "bin" / NAME, probe=share / "compatibility_probe.py",
+    paths = dict(cli=prefix / "bin" / CLI, probe=share / "compatibility_probe.py",
                  example=config / "config.example.toml", config=config / "config.toml",
                  retry=share / "reindex.sh")
-    for name in ("re.collect.service", "re.collect.timer", "re.collect-reindex.service",
-                 "re.collect-reindex.timer", "re.collect-failure@.service"):
+    for name in ("re-collect.service", "re-collect.timer", "re-collect-reindex.service",
+                 "re-collect-reindex.timer", "re-collect-failure@.service"):
         paths[name] = units / name
 
     def staged(path):
         return root / path.relative_to("/")
+
+    if opts.action == "install":
+        reject_incompatible(staged, units, (config, state, logs, share))
 
     manifest = staged(share / "installation.json")
     raw = existing(manifest)

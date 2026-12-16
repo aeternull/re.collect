@@ -7,15 +7,17 @@ Linux media archive importer for Python 3.11+. Run manually or use optional syst
 duplicates.** Use `scan` or `run --dry-run` for a read-only preview.
 ExifTool is required for analysis of ready nonempty incoming files.
 
-For version 0.1.0 see the [release notes](../RELEASE_NOTES.md), [changelog](../CHANGELOG.md) and
-[Debian 12 Incus deployment checklist](../DEPLOYMENT.md). Use the source
+This guide describes the current source tree. Use the documentation shipped
+with your release for its installation paths. See the [release notes](../RELEASE_NOTES.md),
+[changelog](../CHANGELOG.md) and [Debian 12 Incus deployment checklist](../DEPLOYMENT.md).
+Use the source
 distribution for the installer, units, probe and tests. The wheel provides
 the Python package and CLI entry point only. ExifTool remains external.
 
 ## Names and distribution files
 
-The product, repository, CLI and distribution metadata use `re.collect`.
-The normalized Python project lookup key is `re-collect`. Distribution
+The product, repository and CLI use `re.collect`. The Python distribution,
+Linux directories and systemd units use `re-collect`. Distribution
 filenames use `re_collect`, for example `re_collect-0.1.0.tar.gz` and
 `re_collect-0.1.0-py3-none-any.whl`. Import `re_collect` or run
 `python3 -m re_collect`. The standard library retains the name `re`.
@@ -76,17 +78,17 @@ does not emulate privileged ownership. Never use a staging tree as live state.
 | Artifact | System | User |
 |---|---|---|
 | Self-contained Python executable | /usr/local/bin/re.collect | ~/.local/bin/re.collect |
-| Probe, install manifest and optional reindex helper | /usr/local/libexec/re.collect | ~/.local/libexec/re.collect |
-| Configuration directory | /etc/re.collect | $XDG_CONFIG_HOME/re.collect |
-| Database and persistent import.lock | /var/lib/re.collect | $XDG_DATA_HOME/re.collect |
-| Rotating logs | /var/log/re.collect | $XDG_STATE_HOME/re.collect |
+| Probe, install manifest and optional reindex helper | /usr/local/libexec/re-collect | ~/.local/libexec/re-collect |
+| Configuration directory | /etc/re-collect | $XDG_CONFIG_HOME/re-collect |
+| Database and persistent import.lock | /var/lib/re-collect | $XDG_DATA_HOME/re-collect |
+| Rotating logs | /var/log/re-collect | $XDG_STATE_HOME/re-collect |
 | Optional units | /etc/systemd/system | $XDG_CONFIG_HOME/systemd/user |
 
 The installer writes config.example.toml only. Prepare config.toml separately
 and keep it readable by the service. For a fresh user installation, start with the following copy.
 
 ~~~sh
-cfgdir="${XDG_CONFIG_HOME:-$HOME/.config}/re.collect"
+cfgdir="${XDG_CONFIG_HOME:-$HOME/.config}/re-collect"
 cp -n "$cfgdir/config.example.toml" "$cfgdir/config.toml"
 ~~~
 
@@ -403,7 +405,7 @@ SELECT id, fingerprint, pending, completed FROM hook_state;
 ```
 
 4. Match each ID to `incoming/.processing/<id>/source`, the saved original
-   relative name, target and `.re.collect-<id>.tmp` in the target directory.
+   relative name, target and `.re_collect-<id>.tmp` in the target directory.
    Compare SHA-256, file type, device, inode, link count, ownership, permissions
    and nanosecond timestamps. Check archive and rejected staging entries.
    Preserve any new upload at the original name. Preserve unaccounted files
@@ -458,18 +460,23 @@ Copy [config.example.toml](../config.example.toml) to a separate local file and
 adapt the paths, categories and optional hooks. Select one file with
 `--config PATH`, or use the first available file in this order:
 
-1. `$XDG_CONFIG_HOME/re.collect/config.toml` (default `~/.config/re.collect/config.toml`)
-2. `/etc/re.collect/config.toml`
+1. `$XDG_CONFIG_HOME/re-collect/config.toml` (default `~/.config/re-collect/config.toml`)
+2. `/etc/re-collect/config.toml`
 
-An invalid selected file stops processing. Files are never merged. Use absolute
+An invalid selected file stops processing. Files are never merged. A nonempty
+old user configuration directory blocks implicit fallback to the system file.
+A nonempty old state directory blocks use of the corresponding default database.
+Review the existing installation before proceeding.
+
+Use absolute
 storage paths without symlinks. Set three disjoint media roots and at least one
 category. Use a dedicated database directory outside the media roots. The lock
 path is always `import.lock` beside the database. One archive uses one database
 and one lock. Independent databases cannot coordinate access to the same archive.
 
 For user and custom configurations, omit `paths.database` and
-`logging.error_file` to default to `$XDG_DATA_HOME/re.collect/index.sqlite3`
-and `$XDG_STATE_HOME/re.collect/errors.log`. The XDG fallbacks are
+`logging.error_file` to default to `$XDG_DATA_HOME/re-collect/index.sqlite3`
+and `$XDG_STATE_HOME/re-collect/errors.log`. The XDG fallbacks are
 `~/.local/share` and `~/.local/state`. System defaults are shown in the example.
 Omitting the timezone loads historical rules from the system localtime file.
 The example lists the default supported extensions and numeric settings.
@@ -478,7 +485,8 @@ argument arrays with an absolute executable path and an explicit unique ID.
 
 Optional storage preflight accepts a `[storage_identity]` table with distinct
 single-line tokens for any of `incoming`, `archive` and `rejected`. Each enabled
-root requires a matching pre-provisioned `.re.collect.identity` file. Resource
+root requires a matching pre-provisioned `.re_collect.identity` file. No other
+marker name is accepted. Resource
 preflight and rotating WARNING+ logs are separate components. Scan checks only
 the incoming root and its configured marker. It creates no state directories,
 locks, logs or databases. Filesystem reads may update access times.
@@ -515,7 +523,7 @@ command = ["/usr/local/bin/update-piwigo"]
 
 [[hooks.post_run]]
 id = "notify"
-command = ["/usr/local/bin/re.collect-notify"]
+command = ["/usr/local/bin/re-collect-notify"]
 timeout = 60
 ```
 
@@ -615,8 +623,8 @@ and /proc/self/fd. Additional sandboxing must be tested with actual mounts,
 ExifTool and hooks. In particular, hiding procfs or substituting bind mounts
 inside storage roots can break safe publication.
 
-- re.collect.timer schedules re.collect.service every five minutes.
-- re.collect-reindex.timer schedules re.collect-reindex.service weekly
+- re-collect.timer schedules re-collect.service every five minutes.
+- re-collect-reindex.timer schedules re-collect-reindex.service weekly
   on Monday at 00:02:30 in the manager calendar timezone, between import ticks. It uses incremental
   reindex. Its helper waits 300 seconds and tries again only on exit 3.
   No database lock is held during the wait.
@@ -645,10 +653,10 @@ unit name as its sole argument, then add the --on-failure installation option.
 
 ~~~sh
 sudo ./install.sh --system --service-user www-data --service-group www-data \
-  --systemd --on-failure /usr/local/bin/re.collect-service-alert
+  --systemd --on-failure /usr/local/bin/re-collect-service-alert
 ~~~
 
-Both jobs then reference re.collect-failure@%n.service. This separate
+Both jobs then reference re-collect-failure@%n.service. This separate
 oneshot runs as the service account with a 60-second start timeout, no stdin,
 no importer, no database or lock dependency and no OnFailure of its own.
 It can handle a missing executable, invalid configuration or fatal crash
@@ -681,9 +689,9 @@ recursive chown or ACL rewrite.
 | Incoming | /mnt/incoming |
 | Archive | /mnt/memories |
 | Rejected | /mnt/rejected |
-| Config | /etc/re.collect/config.toml |
-| SQLite | /var/lib/re.collect/index.sqlite3 |
-| Errors | /var/log/re.collect/errors.log |
+| Config | /etc/re-collect/config.toml |
+| SQLite | /var/lib/re-collect/index.sqlite3 |
+| Errors | /var/log/re-collect/errors.log |
 
 Setgid on the parent normally propagates its group and setgid to new
 subdirectories. With ordinary creation modes and UMask=0007, expected
@@ -733,9 +741,9 @@ AssertPathIsMountPoint=/mnt/rejected
    commands assume the reviewed system configuration.
 
 ~~~sh
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml reindex
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml check
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.toml run --dry-run
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml reindex
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml check
+sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml run --dry-run
 ~~~
 
 7. Test external commands independently with synthetic data. Configure
@@ -747,9 +755,9 @@ sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re.collect/config.to
 
 ~~~sh
 sudo systemctl daemon-reload
-sudo systemctl enable --now re.collect.timer re.collect-reindex.timer
-systemctl list-timers 're.collect*'
-journalctl -u re.collect.service -u re.collect-reindex.service
+sudo systemctl enable --now re-collect.timer re-collect-reindex.timer
+systemctl list-timers 're-collect*'
+journalctl -u re-collect.service -u re-collect-reindex.service
 ~~~
 
 For a user installation use systemctl --user and journalctl --user instead,
@@ -774,6 +782,13 @@ the journal for failures before the log becomes available.
 
 ## Upgrades and uninstallation
 
+In-place updates require the same installation layout. The installer refuses
+incompatible older files, units and state in the selected prefixes before
+writing. It does not migrate files or activate services. Keep the old setup
+offline and preserve all data. Resolve unfinished imports and pending hooks
+before switching layouts. A new index cannot restore that history. Check
+custom paths and external schedulers separately.
+
 Stop both timers and wait for active jobs and manual writers to finish.
 Take a consistent [offline backup](#offline-recovery-procedure). Run the
 same installation command from the new trusted checkout. Repeated installs
@@ -786,8 +801,7 @@ existing default and configured database locks without creating missing
 ones. A busy writer stops maintenance. An invalid configuration can hide
 a custom database. Other explicit configurations and writers starting
 before the first lock exists require administrative coordination.
-Use the original user data prefix. Older manifests without a recorded
-data prefix cannot detect a change on the first upgrade.
+Use the original user configuration and data prefixes.
 Preserve local changes separately in systemd drop-ins. The installer refuses
 unmanaged collisions, modified managed files, symlinks and hard-linked targets.
 Keep the installation tree private from untrusted writers during maintenance.
@@ -798,7 +812,7 @@ To uninstall system mode, first disable the optional timers if installed
 and allow active services to finish. Run these steps from the checkout.
 
 ~~~sh
-sudo systemctl disable --now re.collect.timer re.collect-reindex.timer
+sudo systemctl disable --now re-collect.timer re-collect-reindex.timer
 sudo ./uninstall.sh --system
 sudo systemctl daemon-reload
 ~~~
@@ -850,28 +864,87 @@ They exercise Linux subprocesses and locks outside a running service manager.
 Actual cgroup cleanup, timer delivery, mount ordering and OnFailure dispatch
 must be verified separately on an isolated deployment.
 
+### CI verification
+
+The CI workflow runs on every push, pull request and manual dispatch.
+Documentation and LICENSE are release inputs. The following commands run
+the two parts of the unittest suite with warnings treated as errors.
+An empty suite or any skipped test fails its job.
+
+~~~sh
+RE_COLLECT_TEST_TIMEOUT_SCALE=2 python3 -B -W error -m tests.ci runtime
+python3 -B -W error -m tests.ci packages
+~~~
+
+The runtime job runs on Python 3.11, 3.12, 3.13 and 3.14. It includes the
+portable builder input tests. Provide ExifTool, ImageMagick, FFmpeg, ACL
+tools, timezone data, systemd-analyze, writable /dev/shm and a separate
+temporary filesystem supporting hard links, ACLs and inode reuse.
+The packages job runs the canonical build tests below. Ordinary local
+unittest discovery reports skips when prerequisites are missing.
+
 ## Reproducible release builds
 
-The test matrix covers Python 3.11 through 3.14. Classifiers list versions
-with confirmed deployment or test results. The release builder uses a separate
-Debian 12 environment with Python 3.11, python3-setuptools 66.1.1 and
-python3-wheel 0.38.4. These build tools are unnecessary at runtime.
+The release builder targets **Debian 12 amd64**. Runtime support for Python
+3.11–3.14 is tested separately. The verified build host ran Debian 12.15
+with the following Debian packages.
 
-Run from a clean source tree. Each output directory must be new or empty.
-The builder runs offline, uses a fixed timestamp, normalizes distribution
-names and permissions, and generates wheel RECORD and SHA256SUMS automatically.
+| Component | Version | Debian package revision |
+|---|---|---|
+| CPython | 3.11.2 | python3.11 3.11.2-6+deb12u9 |
+| setuptools | 66.1.1 | python3-setuptools 66.1.1-1+deb12u2 |
+| wheel | 0.38.4 | python3-wheel 0.38.4-2 |
+| zlib | 1.2.13 | zlib1g 1:1.2.13.dfsg-1+deb12u1 |
+
+Provision python3-setuptools and python3-wheel in advance. Installation
+tests require python3-venv, pip 23.0.1, python3-wheel-whl and ExifTool.
+The sdist test installs wheel 0.38.4 from /usr/share/python-wheels in a
+fresh virtual environment. Set RE_COLLECT_TEST_WHEEL_DIR to a local
+directory containing that Debian wheel when using extracted packages.
+The builder checks the OS major
+version, architecture and component versions above at runtime. Debian package
+revisions record the tested environment. Byte identity across other toolchains
+or compression libraries has not been established.
+
+Run from a trusted, clean checkout without concurrent source edits. The only
+version declaration is `__version__` in `re_collect/__init__.py`. Setuptools
+reads that attribute. The builder checks the CLI and package metadata.
+For a release, pass the actual tag via `--tag vX.Y.Z`. A GitHub tag ref in
+`GITHUB_REF` is checked automatically. Verify the commit separately.
+
+The offline builder snapshots the exact files listed in `tools/build_release.py`.
+Update the list when project files change. Extra inputs, links and special files
+are rejected. Local development documents, caches, build output and repository
+infrastructure listed as exclusions stay out of both packages. The sdist adds
+PKG-INFO from the wheel metadata. Its sorted USTAR entries use numeric owners
+0/0, empty owner names, modes 0644 or 0755 and timestamp 946684800. Gzip uses
+level 9, the same timestamp and no original filename. Wheel entries use
+2000-01-01 00:00:00, mode 0644 and deterministic ordering.
+
+Use an existing trusted parent directory and a **new output name**. The builder
+writes both archives and GNU-format SHA256SUMS in a private sibling directory
+and publishes them together with Linux `renameat2(RENAME_NOREPLACE)`. Even an
+empty output directory blocks publication. Errors clean up the staging directory.
+A forced kill can leave a hidden staging directory. Never use it as a release.
 
 ~~~sh
 work=$(mktemp -d)
-python3 tools/build_release.py "$work/first"
+python3 -B -W error -m unittest -v tests.test_build_release
+python3 -I -B tools/build_release.py "$work/first"
 (cd "$work/first" && sha256sum -c SHA256SUMS)
 tar -xzf "$work"/first/*.tar.gz -C "$work"
-python3 "$work"/re_collect-*/tools/build_release.py "$work/second"
+(umask 077 && python3 -I -B "$work"/re_collect-*/tools/build_release.py "$work/second")
 diff -r "$work/first" "$work/second"
 ~~~
 
-Compare artifacts using the same Debian toolchain and compression libraries.
-Publish only the two archives and SHA256SUMS after verifying the comparison.
+The canonical tests inspect both archives before extraction, including file
+bytes, permissions, metadata, LICENSE and wheel RECORD. They rebuild from the
+sdist with changed paths, mtimes and umask and install both formats offline in
+separate virtual environments. They run pip check and exercise install.sh
+from the verified sdist with a disposable user staging root. Check for
+skipped tests on other systems.
+Publish only the verified archives and SHA256SUMS after explicit approval.
+Checksums establish integrity. Verify the source of the checksums separately.
 
 ## License
 

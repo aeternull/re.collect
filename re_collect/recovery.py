@@ -65,7 +65,7 @@ class Intent:
 
     @property
     def temporary(self) -> str:
-        return f".re.collect-{self.id}.tmp"
+        return f".re_collect-{self.id}.tmp"
 
     def validate(self, cfg: Config) -> None:
         require(bool(re.fullmatch("[0-9a-f]{32}", self.id)), "Invalid operation ID")

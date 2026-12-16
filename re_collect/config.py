@@ -11,11 +11,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .filesystem import backing_paths, check_mounts, directory, read_regular
 
-SYSTEM_CONFIG = Path("/etc/re.collect/config.toml")
+SYSTEM_CONFIG = Path("/etc/re-collect/config.toml")
 ROOTS = ("incoming", "archive", "rejected")
 PHOTOS = "jpg jpeg png webp heic heif avif gif tif tiff dng cr2 cr3 nef arw raf".split()
 VIDEOS = "mp4 mov mkv avi webm 3gp m4v mts m2ts".split()
-RESERVED = {".processing", ".re.collect.identity"}
+MARKER = ".re_collect.identity"
+RESERVED = {".processing", MARKER}
 
 
 class ConfigError(ValueError):
@@ -72,7 +73,7 @@ class Config:
 
 def _xdg(name: str, fallback: str) -> Path:
     path = Path(os.environ.get(name, ""))
-    return (path if path.is_absolute() else Path.home() / fallback) / "re.collect"
+    return (path if path.is_absolute() else Path.home() / fallback) / "re-collect"
 
 
 def _table(value: object, name: str, keys: str | None = None) -> dict:
@@ -171,6 +172,21 @@ def _timezone(section: dict) -> ZoneInfo:
         return ZoneInfo.from_file(local, key="local")
 
 
+def _reject_old_defaults(folder: Path) -> None:
+    """Never silently select a different configuration or start a second index."""
+    old = folder.with_name("re.collect")
+    try:
+        with directory(old) as fd:
+            listing = os.open(".", os.O_DIRECTORY | os.O_RDONLY, dir_fd=fd)
+            try:
+                if os.listdir(listing):
+                    raise ConfigError(f"Incompatible installation at {old}. Review existing data.")
+            finally:
+                os.close(listing)
+    except FileNotFoundError:
+        pass
+
+
 def _parse(source: Path, data: dict) -> Config:
     _table(data, "config", "paths import categories logging hooks storage_identity")
     paths = _table(data.get("paths"), "paths", "incoming archive rejected database")
@@ -185,9 +201,11 @@ def _parse(source: Path, data: dict) -> Config:
         raise ConfigError("Storage tokens must be distinct single lines")
 
     system = source == SYSTEM_CONFIG
-    state = Path("/var/lib/re.collect") if system else _xdg("XDG_DATA_HOME", ".local/share")
-    log_dir = Path("/var/log/re.collect") if system else _xdg("XDG_STATE_HOME", ".local/state")
+    state = Path("/var/lib/re-collect") if system else _xdg("XDG_DATA_HOME", ".local/share")
+    log_dir = Path("/var/log/re-collect") if system else _xdg("XDG_STATE_HOME", ".local/state")
     database = _absolute(paths.get("database", str(state / "index.sqlite3")), "database")
+    if database == state / "index.sqlite3":
+        _reject_old_defaults(state)
     error_file = _absolute(logs.get("error_file", str(log_dir / "errors.log")), "error_file")
     level = _text(logs.get("level", "INFO"), "level").upper()
     if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
@@ -273,7 +291,7 @@ def validate_storage(cfg: Config) -> None:
             roots[path] = (info.st_dev, info.st_ino)
         if name in cfg.storage_identity:
             token = cfg.storage_identity[name].encode()
-            actual = read_regular(path / ".re.collect.identity", len(token) + 2)
+            actual = read_regular(path / MARKER, len(token) + 2)
             if actual not in (token, token + b'\n'):
                 raise ConfigError(f"Storage identity mismatch for {name}")
     if len(set(roots.values())) != len(roots):
@@ -317,6 +335,7 @@ def load_config(path: Path | None = None) -> Config:
             try:
                 raw = read_regular(path)
             except FileNotFoundError:
+                _reject_old_defaults(path.parent)
                 path = SYSTEM_CONFIG
                 raw = read_regular(path)
         else:

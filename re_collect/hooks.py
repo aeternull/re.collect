@@ -206,4 +206,4 @@ def notify(cfg: Config, payload: bytes, lock_fd: int, stopped, logger: logging.L
                 logger.error("Notification hook %s: %s", hook.id, reason)
             except (OSError, ValueError):
                 # The console handler precedes the persistent log.
-                logging.getLogger("re.collect").error("Notification log unavailable")
+                logging.getLogger("re_collect").error("Notification log unavailable")

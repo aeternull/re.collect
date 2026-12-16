@@ -18,7 +18,7 @@ class SafeFormatter(logging.Formatter):
 
 
 def console(level: str = "INFO", verbose: bool = False) -> logging.Logger:
-    logger = logging.Logger("re.collect", logging.DEBUG)
+    logger = logging.Logger("re_collect", logging.DEBUG)
     handler = logging.StreamHandler(sys.stderr)
     handler.setLevel("DEBUG" if verbose else level)
     handler.setFormatter(SafeFormatter("%(levelname)s: %(message)s"))

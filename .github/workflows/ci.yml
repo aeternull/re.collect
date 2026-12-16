@@ -1,14 +1,5 @@
 name: CI
-"on":
-  push:
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-  pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "LICENSE"
-  workflow_dispatch:
+"on": [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
@@ -22,7 +13,7 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
@@ -35,36 +26,28 @@ jobs:
           exiftool -ver
           convert -version
           ffmpeg -version
+          setfacl --version
           systemd-analyze --version
-      - name: Run regression suite
+      - name: Run runtime and integration tests
         env:
           RE_COLLECT_TEST_TIMEOUT_SCALE: "2"
-        run: python -B -W error -m unittest discover -v
+        run: python -B -W error -m tests.ci runtime
 
   packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container: debian:12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install Debian build toolchain
+      - name: Provision Debian build and offline installation tools
         run: |
           apt-get update
-          apt-get install -y python3-setuptools python3-wheel python3-venv
-      - name: Compare independent builds and install wheel
-        run: |
-          set -eu
-          python3 tools/build_release.py /tmp/first
-          (cd /tmp/first && sha256sum -c SHA256SUMS)
-          cat /tmp/first/SHA256SUMS
-          tar -xzf /tmp/first/*.tar.gz -C /tmp
-          python3 /tmp/re_collect-*/tools/build_release.py /tmp/second
-          diff -r /tmp/first /tmp/second
-          python3 -m venv /tmp/smoke
-          cd /tmp
-          smoke/bin/pip install --no-index --no-deps first/*.whl
-          smoke/bin/pip check
-          smoke/bin/re.collect --version
-          smoke/bin/python -m re_collect --help
+          apt-get install -y --no-install-recommends python3-setuptools python3-wheel python3-wheel-whl python3-venv libimage-exiftool-perl
+          dpkg-query -W python3.11 python3-setuptools python3-wheel python3-wheel-whl python3-pip-whl zlib1g
+      - name: Verify canonical artifacts, rebuild and offline installations
+        env:
+          PIP_NO_INDEX: "1"
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
+        run: python3 -B -W error -m tests.ci packages

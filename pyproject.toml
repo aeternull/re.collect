@@ -3,8 +3,8 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "re.collect"
-version = "0.1.0"
+name = "re-collect"
+dynamic = ["version"]
 requires-python = ">=3.11"
 description = "Linux media archive importer with verified storage and crash recovery"
 readme = "README.md"
@@ -15,7 +15,9 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Multimedia :: Graphics",
 ]
 
@@ -27,3 +29,6 @@ Repository = "https://github.com/aeternull/re.collect"
 
 [tool.setuptools]
 packages = ["re_collect"]
+
+[tool.setuptools.dynamic]
+version = {attr = "re_collect.__version__"}

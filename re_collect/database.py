@@ -9,7 +9,7 @@ import stat
 from typing import Iterator
 from urllib.parse import quote_from_bytes
 
-from .config import Config, ROOTS
+from .config import Config, MARKER, ROOTS
 from .filesystem import check_mounts, directory, read_regular
 from .locking import exclusive, sync_directory
 
@@ -64,7 +64,7 @@ def binding(cfg: Config, *, archive_only: bool = False) -> str:
         token = cfg.storage_identity.get(key)
         if token:
             raw = token.encode()
-            if read_regular(root / ".re.collect.identity", len(raw)+2) not in (raw, raw+b'\n'):
+            if read_regular(root / MARKER, len(raw)+2) not in (raw, raw+b'\n'):
                 raise StateError(f"Storage identity mismatch for {key}")
         values[key] = [str(root), info.st_dev, info.st_ino,
                        hashlib.sha256(token.encode()).hexdigest() if token else None]

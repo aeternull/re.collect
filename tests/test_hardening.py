@@ -159,26 +159,31 @@ class HardeningTests(unittest.TestCase):
                 self.assertEqual(s.store(finding(cfg)).read_bytes(), DATA)
 
     def test_staging_inode_reuse(self):
-        with sandbox() as cfg:
-            stop_at(cfg, "STAGED")
-            temp = next(cfg.archive.rglob("*.tmp"))
-            info = temp.stat()
-            temp.unlink()
-            for _ in range(256):
-                temp.write_bytes(DATA)
-                os.utime(temp, ns=(info.st_mtime_ns, info.st_mtime_ns))
-                if temp.stat().st_ino == info.st_ino:
-                    break
+        # Another process can acquire the freed inode. Retry only fixture setup
+        # and retain other allocations so the same wrong inode cannot cycle.
+        for _ in range(4):
+            with sandbox() as cfg:
+                stop_at(cfg, "STAGED")
+                temp = next(cfg.archive.rglob("*.tmp"))
+                info = temp.stat()
                 temp.unlink()
-            else:
-                self.skipTest("Allocator did not reuse inode")
-            self.assertNotEqual(temp.stat().st_ctime_ns, info.st_ctime_ns)
-            for _ in range(2):
-                with self.assertRaises(database.StateError):
-                    recover(cfg)
-                self.assertEqual(temp.read_bytes(), DATA)
-                self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
-                self.assertFalse((cfg.archive/TARGET).exists())
+                for n in range(256):
+                    temp.write_bytes(DATA)
+                    os.utime(temp, ns=(info.st_mtime_ns, info.st_mtime_ns))
+                    if temp.stat().st_ino == info.st_ino:
+                        break
+                    temp.rename(temp.with_name(f"unused-{n}"))
+                else:
+                    continue
+                self.assertNotEqual(temp.stat().st_ctime_ns, info.st_ctime_ns)
+                for _ in range(2):
+                    with self.assertRaises(database.StateError):
+                        recover(cfg)
+                    self.assertEqual(temp.read_bytes(), DATA)
+                    self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
+                    self.assertFalse((cfg.archive/TARGET).exists())
+                return
+        self.skipTest("Allocator did not reuse inode")
 
     def test_link_source_swap(self):
         with sandbox() as cfg:
@@ -264,7 +269,7 @@ class HardeningTests(unittest.TestCase):
 
     def test_orphan_staging_check(self):
         with sandbox() as cfg:
-            name = ".re.collect-" + "0"*32 + ".tmp"
+            name = ".re_collect-" + "0"*32 + ".tmp"
             path = cfg.archive/name
             path.write_bytes(DATA)
             with database.readonly(cfg) as db:

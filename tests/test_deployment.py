@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ from tests.test_hooks import configure, python
 from tests.test_importer import fresh
 from tests.test_storage import DATA, SOURCE
 from tests.timing import poll, scaled, wait_for_marker
-from re_collect import database, locking
+from re_collect import __version__, database, locking
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ class DeploymentTests(unittest.TestCase):
         self.script("exiftool", "echo 12.57")
         self.env["PATH"] = str(self.tools) + os.pathsep + os.environ["PATH"]
         self.cli = self.root / "usr/local/bin/re.collect"
-        self.config = self.root / "etc/re.collect/config.toml"
+        self.config = self.root / "etc/re-collect/config.toml"
         self.units = self.root / "etc/systemd/system"
 
     def script(self, name, text):
@@ -56,17 +57,65 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2 if fail else 0, result.stderr)
         return result
 
+    def test_distribution_and_cli_names(self):
+        project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+        self.assertEqual(project["name"], "re-collect")
+        self.assertEqual(project["scripts"], {"re.collect": "re_collect.cli:main"})
+
+    def test_incompatible_layout_refused_before_writes(self):
+        cases = (
+            (False, "usr/local/libexec/re.collect/installation.json"),
+            (False, "etc/re.collect/config.toml"),
+            (False, "var/lib/re.collect/index.sqlite3-journal"),
+            (False, "var/log/re.collect/errors.log"),
+            (False, "etc/systemd/system/re.collect.service.d/override.conf"),
+            (True, "custom/config/re.collect/config.toml"),
+            (True, "custom/data/re.collect/import.lock"),
+            (True, "custom/config/systemd/user/re.collect.service"),
+            (True, "custom/config/systemd/user/timers.target.wants/re.collect.timer"),
+        )
+        for i, (user, name) in enumerate(cases):
+            with self.subTest(name=name):
+                self.root = self.tmp / str(i)
+                old = self.root / name
+                old.parent.mkdir(parents=True)
+                if name.endswith(".timer"):
+                    old.symlink_to("../re.collect.timer")
+                else:
+                    old.write_bytes(DATA)
+
+                def snapshot():
+                    return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns, p.lstat().st_size)
+                            for p in self.root.rglob("*")}
+
+                before = snapshot()
+                self.assertIn("Incompatible", self.invoke(user=user, fail=True).stderr)
+                self.assertEqual(snapshot(), before)
+
+    def test_mixed_installation_preserves_managed_files(self):
+        old = self.root / "etc/re.collect"
+        old.mkdir(parents=True)
+        self.invoke()
+        inode = self.cli.stat().st_ino
+        residual = old / "config.toml"
+        residual.write_bytes(DATA)
+        self.invoke("--systemd", fail=True)
+        self.assertEqual(self.cli.stat().st_ino, inode)
+        self.assertFalse(self.units.exists())
+        self.invoke(remove=True)
+        self.assertEqual(residual.read_bytes(), DATA)
+
     def test_system_upgrade_and_uninstall(self):
         self.invoke()
         self.assertFalse(self.units.exists())
         self.assertFalse(self.config.exists())
         self.assertTrue(self.config.with_name("config.example.toml").exists())
-        self.assertIn(b"0.1.0", subprocess.check_output([self.cli, "--version"], timeout=scaled(10)))
+        self.assertIn(__version__.encode(), subprocess.check_output([self.cli, "--version"], timeout=scaled(10)))
         self.assertIn(b"hooks", subprocess.check_output([self.cli, "--help"], timeout=scaled(10)))
-        self.assertEqual((self.root / "var/lib/re.collect").stat().st_mode & 0o777, 0o700)
-        files = [self.config, self.root / "var/lib/re.collect/index.sqlite3",
-                 self.root / "var/lib/re.collect/import.lock",
-                 self.root / "var/log/re.collect/errors.log", self.root / "mnt/archive/photo"]
+        self.assertEqual((self.root / "var/lib/re-collect").stat().st_mode & 0o777, 0o700)
+        files = [self.config, self.root / "var/lib/re-collect/index.sqlite3",
+                 self.root / "var/lib/re-collect/import.lock",
+                 self.root / "var/log/re-collect/errors.log", self.root / "mnt/archive/photo"]
         for path in files:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(DATA)
@@ -76,7 +125,7 @@ class DeploymentTests(unittest.TestCase):
         before = snapshot()
         self.invoke("--systemd")
         self.invoke()
-        self.assertTrue((self.units / "re.collect.service").exists())
+        self.assertTrue((self.units / "re-collect.service").exists())
         self.invoke(remove=True)
         self.invoke(remove=True)
         self.assertFalse(self.cli.exists())
@@ -88,15 +137,25 @@ class DeploymentTests(unittest.TestCase):
         self.invoke("--systemd", user=True)
         self.invoke(user=True)
         binary = self.root / "home/example/.local/bin/re.collect"
-        self.assertIn(b"0.1.0", subprocess.check_output([binary, "--version"], timeout=scaled(10)))
-        config = self.root / "custom/config/re.collect/config.toml"
+        self.assertIn(__version__.encode(), subprocess.check_output([binary, "--version"], timeout=scaled(10)))
+        config = self.root / "custom/config/re-collect/config.toml"
         sample = config.with_name("config.example.toml").read_text()
         self.assertNotIn("/var/lib/", sample)
         self.assertNotIn("/var/log/", sample)
         config.write_bytes(DATA)
-        self.assertTrue((self.root / "custom/data/re.collect").is_dir())
-        self.assertTrue((self.root / "custom/logs/re.collect").is_dir())
+        self.assertTrue((self.root / "custom/data/re-collect").is_dir())
+        self.assertTrue((self.root / "custom/logs/re-collect").is_dir())
+        retained = [self.root / name for name in (
+            "custom/data/re-collect/index.sqlite3", "custom/data/re-collect/import.lock",
+            "custom/logs/re-collect/errors.log", "mnt/archive/photo")]
+        for path in retained:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(DATA)
+        inodes = [path.stat().st_ino for path in retained]
+        self.invoke(user=True)
         self.invoke(user=True, remove=True)
+        self.assertEqual([path.stat().st_ino for path in retained], inodes)
+        self.assertTrue(all(path.read_bytes() == DATA for path in retained))
         self.assertFalse(binary.exists())
         self.assertEqual(config.read_bytes(), DATA)
 
@@ -104,9 +163,9 @@ class DeploymentTests(unittest.TestCase):
         self.env.update(XDG_CONFIG_HOME="", XDG_DATA_HOME="relative", XDG_STATE_HOME="")
         self.invoke(user=True)
         home = self.root / "home/example"
-        self.assertTrue((home / ".local/share/re.collect").is_dir())
-        self.assertTrue((home / ".local/state/re.collect").is_dir())
-        self.assertTrue((home / ".config/re.collect/config.example.toml").is_file())
+        self.assertTrue((home / ".local/share/re-collect").is_dir())
+        self.assertTrue((home / ".local/state/re-collect").is_dir())
+        self.assertTrue((home / ".config/re-collect/config.example.toml").is_file())
 
     def test_missing_and_invalid_prerequisites(self):
         self.env["PATH"] = str(self.tools)
@@ -174,24 +233,24 @@ exit 0''')
 
     def test_failure_handler_and_success_policy(self):
         self.invoke("--systemd")
-        self.assertNotIn("OnFailure=", (self.units / "re.collect.service").read_text())
+        self.assertNotIn("OnFailure=", (self.units / "re-collect.service").read_text())
         marker = self.tmp / "alert"
         handler = self.script("alert", 'echo "$1" > "$MARKER"')
         self.invoke("--systemd", "--on-failure", handler)
-        for job in ("re.collect", "re.collect-reindex"):
+        for job in ("re-collect", "re-collect-reindex"):
             unit = (self.units / (job + ".service")).read_text()
-            self.assertIn("OnFailure=re.collect-failure@%n.service", unit)
+            self.assertIn("OnFailure=re-collect-failure@%n.service", unit)
             self.assertIn("SuccessExitStatus=3 130 143 SIGINT SIGTERM", unit)
             self.assertIn("TimeoutStartSec=infinity", unit)
             self.assertIn("KillMode=control-group", unit)
             self.assertNotIn("RuntimeMaxSec", unit)
             self.assertIn("Persistent=true", (self.units / (job + ".timer")).read_text())
-        text = (self.units / "re.collect-failure@.service").read_text()
+        text = (self.units / "re-collect-failure@.service").read_text()
         self.assertNotIn("OnFailure=", text)
         self.assertIn(f'ExecStart="{handler}" %i', text)
-        subprocess.run([handler, "re.collect.service"], check=True, env=dict(self.env, MARKER=str(marker)), timeout=scaled(10))
-        self.assertEqual(marker.read_text().strip(), "re.collect.service")
-        self.assertFalse((self.root / "var/lib/re.collect/import.lock").exists())
+        subprocess.run([handler, "re-collect.service"], check=True, env=dict(self.env, MARKER=str(marker)), timeout=scaled(10))
+        self.assertEqual(marker.read_text().strip(), "re-collect.service")
+        self.assertFalse((self.root / "var/lib/re-collect/import.lock").exists())
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze missing")
     def test_static_unit_validation(self):
@@ -288,6 +347,6 @@ with patch('re_collect.scanner.extract',jpeg):
                 deploy.deploy(opts)
         self.assertTrue(self.cli.is_file())
         self.invoke()
-        self.assertTrue((self.units / "re.collect.service").exists())
+        self.assertTrue((self.units / "re-collect.service").exists())
         self.invoke(remove=True)
         self.assertFalse(self.cli.exists())
