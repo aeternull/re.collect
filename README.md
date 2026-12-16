@@ -10,9 +10,13 @@
 
 **A reliable, self-hosted media archive importer.**
 
-re.collect turns folders of uploaded photos and videos into a chronological
-archive on your Linux server. Keep using your favorite upload tools and
-gallery. Your archive stays browsable with a regular file manager.
+Over the years, photos and videos accumulate across phones, computers and
+backup folders. Different filenames, duplicate copies and inconsistent dates
+make a personal media archive increasingly difficult to maintain.
+
+re.collect brings uploaded media into a chronological archive on your Linux
+server without rewriting the original media bytes. Keep using your favorite
+upload tools and gallery, and browse the archive with a regular file manager.
 
 [Quick start](#quick-start) · [User guide](docs/USER_GUIDE.md) · [Deployment checklist](DEPLOYMENT.md)
 
