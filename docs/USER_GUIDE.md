@@ -903,8 +903,9 @@ fresh virtual environment. Set RE_COLLECT_TEST_WHEEL_DIR to a local
 directory containing that Debian wheel when using extracted packages.
 The builder checks the OS major
 version, architecture and component versions above at runtime. Debian package
-revisions record the tested environment. Byte identity across other toolchains
-or compression libraries has not been established.
+revisions record the tested environment. GitHub CI also produced byte-identical
+artifacts with zlib1g 1:1.2.13.dfsg-1 (zlib 1.2.13). Byte identity across other
+toolchains or compression libraries has not been established.
 
 Run from a trusted, clean checkout without concurrent source edits. The only
 version declaration is `__version__` in `re_collect/__init__.py`. Setuptools
