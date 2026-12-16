@@ -1,5 +1,15 @@
 # re.collect changelog
 
+## Unreleased — Planned for 0.2.0
+
+- Standardize system and XDG directories, systemd units and internal storage markers while retaining the `re.collect` CLI.
+- Reject incompatible legacy installations rather than automatically migrating operational state.
+- Use one authoritative package version and the `re-collect` distribution name.
+- Build deterministic source archives and wheels with controlled contents and atomic output publication.
+- Verify Python 3.11–3.14, artifact metadata, checksums, independent reconstruction and offline installation in CI.
+
+Existing 0.1.0 installations require a clean reinstallation with configuration and data preserved. Automatic migration is not supported.
+
 ## 0.1.0 — Initial release
 
 - Import photos and videos on Linux using Python 3.11+, SQLite 3.33+ and ExifTool.
