@@ -1,10 +1,47 @@
-# re.collect 0.1.0
+# re.collect release notes
+
+## 0.2.0 — Unreleased
+
+This update changes installation paths and release packaging. The CLI
+remains `re.collect`. The archive layout, media verification rules and
+SQLite schema 1 stay the same.
+
+**Upgrading from v0.1.0 requires a clean reinstall.** There is no automatic
+migration. Stop uploads and scheduled jobs. Resolve unfinished imports and
+pending gallery work with the original version before retiring it. Preserve
+media, configuration, logs and the complete state directory, including
+SQLite sidecars and `import.lock`, in a verified offline backup. Reindexing
+cannot restore recovery records or hook history. Review the
+[upgrade limits](docs/USER_GUIDE.md#upgrades-and-uninstallation) and
+[deployment checklist](DEPLOYMENT.md) before enabling writes.
+
+### Installation changes
+
+- The Python distribution, Linux and XDG directories and systemd units use
+  `re-collect`. Check service overrides, custom paths and external schedulers.
+  The offline installer refuses incompatible layouts before writing.
+- The Python package and release archive prefix remain `re_collect`.
+  Storage identity checks now require `.re_collect.identity` on enabled roots.
+  Publication temporaries use `.re_collect-<id>.tmp`. Never rename or delete
+  recovery files to bypass a check.
+
+### Build and verification
+
+The CLI, package metadata and release filenames share one version source.
+The offline builder creates a deterministic sdist, wheel and `SHA256SUMS`
+and publishes the complete set atomically to a new directory. CI tests
+Python 3.11–3.14, checks release tags, verifies archive contents and
+compares an independent rebuild from the sdist byte for byte. It exercises
+both package formats and the bundled installer. See the
+[verified build environment](docs/USER_GUIDE.md#reproducible-release-builds).
+
+## 0.1.0 — Initial release
 
 This first release imports uploaded photos and videos into a chronological
 Linux archive. It preserves media bytes and embedded metadata, detects actual
 formats, corrects extensions and separates undated and rejected files.
 
-## Before your first import
+### Before your first import
 
 1. Install Python 3.11 or later with SQLite 3.33+, timezone data and ExifTool.
    Debian 12 with Python 3.11 and Debian 13 with Python 3.13 have been exercised.
@@ -12,7 +49,7 @@ formats, corrects extensions and separates undated and rejected files.
    Use re_collect-0.1.0.tar.gz for the installer, example configuration,
    storage probe, tests and optional systemd units. The wheel contains the
    Python package and CLI only.
-3. Follow the [deployment checklist](DEPLOYMENT.md). Back up all storage roots,
+3. Follow the [deployment checklist](https://github.com/aeternull/re.collect/blob/v0.1.0/DEPLOYMENT.md). Back up all storage roots,
    verify mount identities and run the probe as the service account. Check
    permissions and replace or remove example hooks before enabling imports.
 4. Use one database and lock per archive. Run reindex, check and run --dry-run
@@ -21,9 +58,9 @@ formats, corrects extensions and separates undated and rejected files.
 **A live run removes successfully archived sources and verified incoming
 duplicates.** Deduplication uses SHA-256 within each category. Publication
 uses an independently verified copy and persistent recovery records. Stop
-and inspect uncertain storage failures using the [recovery procedure](docs/USER_GUIDE.md#offline-recovery-procedure).
+and inspect uncertain storage failures using the [recovery procedure](https://github.com/aeternull/re.collect/blob/v0.1.0/docs/USER_GUIDE.md#offline-recovery-procedure).
 
-## Operating limits
+### Operating limits
 
 - Give the importer exclusive write access to its private directories. Other
   applications may read the archive during import and recovery. Reindex after
@@ -35,4 +72,4 @@ and inspect uncertain storage failures using the [recovery procedure](docs/USER_
 - Linux filesystem capabilities vary by mount. Validate each deployment before
   enabling timers. Never delete import.lock during routine operation.
 
-See the [changelog](CHANGELOG.md) and [operator guide](docs/USER_GUIDE.md).
+See the [changelog](https://github.com/aeternull/re.collect/blob/v0.1.0/CHANGELOG.md) and [operator guide](https://github.com/aeternull/re.collect/blob/v0.1.0/docs/USER_GUIDE.md).

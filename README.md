@@ -51,8 +51,9 @@ flowchart LR
 
 ## Example archive
 
-Alice and Bob upload to the same `memories` category. Their JPEGs are
-identical. The first filename supplies the date. The PNG has no known date.
+Alice and Bob upload identical JPEGs to the same `memories` category.
+Neither copy has a capture date in its metadata. Alice’s filename supplies
+the date. The PNG has no known date.
 
 **Before import**
 
@@ -88,29 +89,32 @@ year. The empty file retains its original path in the rejected folder.
 - One database and one persistent lock per archive. Keep other applications
   from writing to the archive during import and recovery.
 
-The importer uses only the Python standard library and the external ExifTool
-command. See [storage requirements](docs/USER_GUIDE.md#trust-and-filesystem-boundaries)
+The importer uses the Python standard library and external ExifTool.
+The core CLI runs without root or systemd. The offline installer uses
+`/usr/bin/python3`. See [storage requirements](docs/USER_GUIDE.md#trust-and-filesystem-boundaries)
 for mount, permission and uploader constraints.
 
 ## Quick start
 
-Start with a fresh user installation and a disposable archive. Run these
-commands in one shell as your regular user. Stop if any step fails.
+Use a fresh user installation and a disposable archive. Run these commands
+in one shell as a regular user. Stop if any step fails.
 
 ### 1. Install
 
-Install the Debian prerequisites, then run the installer without sudo from
-the root of a trusted checkout or extracted source distribution.
+On Debian, install missing prerequisites with
+`sudo apt install python3 tzdata libimage-exiftool-perl`. From the root of
+a trusted checkout or extracted source distribution, run
 
 ```sh
-sudo apt install python3 tzdata libimage-exiftool-perl
 ./install.sh --user
 cli="$HOME/.local/bin/re.collect"
 "$cli" --version
 ```
 
 The installer writes an example configuration and starts no services.
-For an existing installation, follow the [upgrade guide](docs/USER_GUIDE.md#upgrades-and-uninstallation).
+Moving from v0.1.0 to v0.2.0 requires a clean reinstall. Review
+[data preservation and upgrade limits](docs/USER_GUIDE.md#upgrades-and-uninstallation)
+before changing an existing installation.
 
 ### 2. Configure a practice archive
 
@@ -152,9 +156,9 @@ python3 -I -B "$HOME/.local/libexec/re-collect/compatibility_probe.py" \
 
 ### 4. Index and preview
 
-Copy a test photo into `$demo/incoming/alice/memories/`. The default readiness
-policy waits for files to be at least 120 seconds old and checks their stability.
-If a file is deferred, repeat the preview later.
+Copy a test photo into `$demo/incoming/alice/memories/`. By default a file
+must be at least 120 seconds old and remain unchanged for five seconds.
+If the file is deferred, repeat the preview later.
 
 ```sh
 "$cli" --config "$cfg" reindex
@@ -163,7 +167,8 @@ If a file is deferred, repeat the preview later.
 "$cli" --config "$cfg" run --dry-run
 ```
 
-`reindex` writes the SQLite index. The preview leaves your media in place.
+`reindex` writes the SQLite index. The preview shows the planned
+destination and leaves your media in place.
 Before using real files, review the [example configuration](config.example.toml),
 remove unused example hooks and follow the [deployment checklist](DEPLOYMENT.md).
 

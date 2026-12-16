@@ -10,19 +10,23 @@ ExifTool is required for analysis of ready nonempty incoming files.
 This guide describes the current source tree. Use the documentation shipped
 with your release for its installation paths. See the [release notes](../RELEASE_NOTES.md),
 [changelog](../CHANGELOG.md) and [Debian 12 Incus deployment checklist](../DEPLOYMENT.md).
-Use the source
-distribution for the installer, units, probe and tests. The wheel provides
-the Python package and CLI entry point only. ExifTool remains external.
+The source distribution includes the installer, units, probe and tests.
+The wheel provides the Python package and CLI entry point.
 
 ## Names and distribution files
 
 The product, repository and CLI use `re.collect`. The Python distribution,
 Linux directories and systemd units use `re-collect`. Distribution
-filenames use `re_collect`, for example `re_collect-0.1.0.tar.gz` and
-`re_collect-0.1.0-py3-none-any.whl`. Import `re_collect` or run
+filenames use `re_collect-X.Y.Z.tar.gz` and
+`re_collect-X.Y.Z-py3-none-any.whl`. Import `re_collect` or run
 `python3 -m re_collect`. The standard library retains the name `re`.
 
 ## Try it from the repository
+
+Run from the checkout root. Help and version need no configuration.
+For the remaining commands, prepare a [configuration](#configuration)
+named `config.toml` and use disposable media. Both forms of `reindex`
+write to the database.
 
 ```sh
 python3 -m re_collect --version
@@ -36,15 +40,9 @@ python3 -m re_collect --config config.toml check
 python3 -m re_collect --config config.toml reindex --full
 ```
 
-Before accessing any media, prepare a local configuration as described below.
-The installed entry point is `re.collect`. Help and version need no external
-tools or configuration. Successful scans return 0, including undated, rejected
-and unstable files. Operational or partial failures return 1, including missing
-ExifTool when needed. Invalid arguments or configuration return 2. A busy
-writer lock returns 3. Check returns 1 for inconsistencies. Live import returns
-130 on SIGINT and 143 on SIGTERM. A failed gallery attempt returns 1. Notification delivery failures do not change the exit code.
-Use `--json` for machine-readable results on stdout and `--verbose` for debug
-diagnostics on stderr.
+Use `--json` for machine-readable results on stdout and `--verbose` for
+debug diagnostics on stderr. See the [CLI reference](#cli-reference)
+for exit codes.
 
 ## Installation
 
@@ -71,9 +69,9 @@ Choose one scope per archive. Add --systemd to either installation command
 to render services and timers. Omit it on a fresh install for CLI-only use.
 For system installs the primary group is used when no group is specified.
 User mode takes its identity from the caller. Run it without sudo.
-The scripts also accept --destdir /absolute/staging/root. This prefixes
-writes only. Generated units reference the final paths. Non-root staging
-does not emulate privileged ownership. Never use a staging tree as live state.
+The scripts also accept `--destdir /absolute/staging/root` for both
+installation checks and file changes. Generated units reference the final
+paths. Non-root staging does not emulate privileged ownership. Never use a staging tree as live state.
 
 | Artifact | System | User |
 |---|---|---|
@@ -88,7 +86,10 @@ The installer writes config.example.toml only. Prepare config.toml separately
 and keep it readable by the service. For a fresh user installation, start with the following copy.
 
 ~~~sh
-cfgdir="${XDG_CONFIG_HOME:-$HOME/.config}/re-collect"
+case ${XDG_CONFIG_HOME:-} in
+  /*) cfgdir="$XDG_CONFIG_HOME/re-collect" ;;
+  *)  cfgdir="$HOME/.config/re-collect" ;;
+esac
 cp -n "$cfgdir/config.example.toml" "$cfgdir/config.toml"
 ~~~
 
@@ -122,8 +123,9 @@ writer. The installed command can replace python3 -m re_collect below.
 
 Exit codes are 0 for success or idle, 1 for failure or partial results,
 2 for invalid arguments/configuration, 3 for writer contention, 130 for
-SIGINT and 143 for SIGTERM. During scan, dry-run, check and reindex, shutdown
-is cooperative. The current file, subprocess or transaction may finish first.
+SIGINT and 143 for SIGTERM. An inconsistent `check` or failed gallery
+attempt returns 1. A notification failure does not change the exit code.
+Shutdown is cooperative during scan, dry-run, check and reindex. The current file, subprocess or transaction may finish first.
 Interrupted JSON reports include signal, interrupted and incomplete fields.
 Read-only commands can report an unavailable database or pending journal without recovering it.
 
@@ -226,12 +228,14 @@ to January 2 at 01:00 local time. Embedded dates retain priority.
 
 ### State safety
 
-Keep the state directory trusted and dedicated to this archive. Live import and reindex need
-all configured roots available for identity validation. Each holds a nonblocking
-exclusive flock on the persistent `import.lock` beside SQLite. Never replace
-the lock or switch databases while an importer can run. Process exit releases
-the lock. Use filesystems with reliable locking, directory fsync and SQLite
-rollback journaling. Bind aliases, network mounts and external writers can
+Dedicate one trusted state directory to each archive. Live `run`, `reindex`
+and `hooks retry` validate storage and hold the same exclusive, nonblocking
+`flock` on `import.lock` beside the configured database. The lock lasts
+until the last copy of the descriptor closes. A hook or descendant can
+keep it after the importer exits. Never delete or replace the lock to
+resolve contention. Two databases with different locks cannot coordinate
+writers for the same archive. Use filesystems with reliable locking,
+directory fsync and SQLite rollback journaling. Bind aliases, network mounts and external writers can
 invalidate these assumptions. Do not edit the archive during maintenance.
 
 Schema version 1 uses DELETE journaling and synchronous EXTRA. Read-only
@@ -255,7 +259,8 @@ same exclusive lock through database setup, logging, recovery, scanning,
 first indexing and all transfers. Even an idle first run can create the
 state directory, persistent lock, database and warning log. With no ready
 files and no recovery work, it skips ExifTool, archive traversal and routine
-INFO messages. The first ready file triggers initial indexing if necessary.
+INFO messages. Due gallery retries can still run. The first ready file
+triggers initial indexing if necessary.
 
 Recovery runs before discovery. A stable changed claim can require fresh
 analysis even if no new upload exists. A local conflict reserves its paths
@@ -359,8 +364,9 @@ four times. The importer hashes the original, hashes its bytes again while
 copying, independently reads and hashes the destination, then fully hashes
 the claim before removal. A duplicate normally takes three reads. These cover
 the original, the actual archive candidate and the final claim. Stale
-candidates can require more reads. These counts exclude scanning, ExifTool
-and indexing. They measure logical reads, which may hit the OS page cache.
+candidates can require more reads. These counts include the initial source
+hash and exclude additional reads by ExifTool or archive indexing. They
+measure logical reads, which may hit the OS page cache.
 
 The importer holds the verified source and destination descriptors during
 the operation. It checks the full fingerprint and pathname bindings before
@@ -485,10 +491,10 @@ argument arrays with an absolute executable path and an explicit unique ID.
 
 Optional storage preflight accepts a `[storage_identity]` table with distinct
 single-line tokens for any of `incoming`, `archive` and `rejected`. Each enabled
-root requires a matching pre-provisioned `.re_collect.identity` file. No other
-marker name is accepted. Resource
-preflight and rotating WARNING+ logs are separate components. Scan checks only
-the incoming root and its configured marker. It creates no state directories,
+root requires a matching pre-provisioned `.re_collect.identity` file.
+Write the configured token as UTF-8 with at most one trailing LF.
+The importer never creates or repairs markers. No other marker name is
+accepted. Scan checks only the incoming root and its configured marker. It creates no state directories,
 locks, logs or databases. Filesystem reads may update access times.
 
 ### Configuration keys
@@ -546,8 +552,8 @@ batch exit code 1 and leaves successful imports committed.
 | conflict | Existing gallery ID has conflicting configuration. Restore it or reconcile offline. |
 
 A successful command completes the attempted generation and clears failures.
-On failure the scheduler uses the next delay from the configured list of
-zero to five positive seconds values. The defaults allow one initial attempt
+On failure the scheduler uses the next configured delay. Supply up to five
+positive delays in seconds. The defaults allow one initial attempt
 and five retries after 5, 15, 30, 60 and 120 minutes respectively. An empty
 list suspends immediately on failure. New media never clears failures,
 shortens backoff or reactivates a suspended ID. Changing delays preserves
@@ -562,9 +568,8 @@ python3 -m re_collect --config config.toml hooks retry --json
 Status reads an existing database without taking the writer lock. It checks
 both recorded hook generations and command fingerprints in unfinished
 recovery records. A conflict returns exit code 1 even before the first
-gallery update has been queued. Manual
-retry bypasses backoff and resets the selected pending IDs for a fresh
-attempt and retry budget. It never scans incoming. With no ID it applies
+gallery update has been queued. Manual retry bypasses backoff and resets
+the selected pending IDs for a fresh attempt and retry budget. It never scans incoming. With no ID it applies
 to all configured galleries with outstanding work. A new ID starts with
 future publications. Restoring an old ID with identical argv restores its
 history. Use a new ID for a different command. Never edit live SQLite state.
@@ -701,29 +706,13 @@ parent traversal, actual modes and getfacl output on disposable creations.
 The private processing and state directories must remain protected.
 No extra capability or privileged container is required on compatible storage.
 
-### Initial deployment checklist
+### Mount dependencies and activation
 
-1. Keep timers off and pause uploads. Back up the existing archive and any
-   state. Verify all three mounts independently with findmnt -T and confirm
-   the source, filesystem and mount IDs. An accessible empty mountpoint
-   alone proves nothing. Check available space and inodes. Never substitute
-   bare directories for missing storage.
-2. Install as above. Verify /usr/bin/python3 --version and exiftool -ver
-   as the service account with the intended service PATH. Execute the
-   [standalone probe](#standalone-container-probe) as www-data on separate
-   scratch parents representative of each filesystem. Inspect permissions
-   and ACLs. Stop on any failure.
-3. On a fresh system only, create config.toml from the installed example
-   without replacing an existing file. Set access for root and the service
-   group, for example mode 0640. Review category mappings, timezone and
-   readiness. Remove optional hooks initially. Pre-provision distinct
-   identity tokens on the correct volumes before enabling storage_identity.
-4. Use a **separate scratch configuration** with three empty test roots,
-   its own database and log, and copied synthetic inputs. Exercise scan,
-   dry-run, run twice, check and duplicate handling. Compare SHA-256 against
-   a retained test copy. Never point a scratch database at the live archive.
-5. For system jobs, consider identical drop-ins on both services where
-   mounts are managed by systemd. An example follows.
+Use the [deployment checklist](../DEPLOYMENT.md) for backup, validation,
+activation and rollback. For system jobs whose storage is mounted by
+systemd, consider the same drop-in on `re-collect.service` and
+`re-collect-reindex.service`. Use mountpoint assertions only for paths
+that are actual mountpoints.
 
 ~~~ini
 [Unit]
@@ -733,35 +722,10 @@ AssertPathIsMountPoint=/mnt/memories
 AssertPathIsMountPoint=/mnt/rejected
 ~~~
 
-   Use assertions only for actual mountpoints. For Incus-provided mounts
-   check container startup ordering separately. Identity tokens help detect
-   the wrong mounted volume. Keep the failure handler independent.
-6. After verifying the target bindings, build the initial index, check it
-   and preview incoming files using the intended service identity. These
-   commands assume the reviewed system configuration.
-
-~~~sh
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml reindex
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml check
-sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.toml run --dry-run
-~~~
-
-7. Test external commands independently with synthetic data. Configure
-   approved hooks before the first live publication. New IDs have no
-   retroactive gallery work. Verify service access, cgroup cleanup and
-   notification delivery on an isolated systemd instance first.
-8. Only after accepting the preview and enabling live operation, activate
-   timers. Resume uploads once safe. Inspect the first run and its journal.
-
-~~~sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now re-collect.timer re-collect-reindex.timer
-systemctl list-timers 're-collect*'
-journalctl -u re-collect.service -u re-collect-reindex.service
-~~~
-
-For a user installation use systemctl --user and journalctl --user instead,
-without sudo. An unattended user timer needs a running user manager. Arrange
+For Incus-provided mounts check container startup ordering separately.
+Verify identity tokens before writes. Keep the failure handler independent
+of these mounts. For user units use `systemctl --user` and `journalctl --user`
+without sudo. Unattended timers require a running user manager. Arrange
 lingering separately if permitted by local policy.
 
 ## Logging and troubleshooting
@@ -782,14 +746,19 @@ the journal for failures before the log becomes available.
 
 ## Upgrades and uninstallation
 
-In-place updates require the same installation layout. The installer refuses
-incompatible older files, units and state in the selected prefixes before
-writing. It does not migrate files or activate services. Keep the old setup
-offline and preserve all data. Resolve unfinished imports and pending hooks
-before switching layouts. A new index cannot restore that history. Check
-custom paths and external schedulers separately.
+**Moving from v0.1.0 to v0.2.0 requires a clean reinstall.** The installer
+refuses incompatible files, units and state in the selected prefixes
+before writing. It provides no automatic migration or aliases. Check
+custom paths and external schedulers separately. With the original
+version, resolve unfinished imports and outstanding gallery work,
+including suspended or inactive IDs, before retiring it. Stop on any
+uncertainty. Preserve configuration, the complete database directory
+including the lock and sidecars, logs, media and permissions in a verified
+offline backup. Use the uninstaller that came with the old version.
+A new index cannot reconstruct recovery records or hook history. Never change stored bindings or command fingerprints to force reuse.
 
-Stop both timers and wait for active jobs and manual writers to finish.
+**Same-layout updates only.** Stop both timers and wait for active jobs
+and manual writers to finish.
 Take a consistent [offline backup](#offline-recovery-procedure). Run the
 same installation command from the new trusted checkout. Repeated installs
 retain the integration settings and handler when omitted. Each managed

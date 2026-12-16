@@ -1,7 +1,11 @@
 # Debian 12 Incus deployment checklist — re.collect
 
 Use the checklist shipped with your source tree. The paths below apply to the
-`re-collect` directory layout.
+`re-collect` layout. Moving from v0.1.0 requires a clean reinstall.
+Review [upgrade limits and data preservation](docs/USER_GUIDE.md#upgrades-and-uninstallation)
+before removing anything. The example uses an existing `www-data` account.
+Choose an account with exclusive write access to private state and processing
+directories. Substitute your own account, group and paths throughout.
 
 **All boxes require target verification.** The offline test suite does not certify
 Incus mappings, storage durability, real hooks, systemd dispatch or alert delivery.
@@ -11,14 +15,18 @@ clone for crash, missing-storage, service-failure and cgroup tests.
 1. [ ] **Preserve a rollback point.** Pause uploads and writers. Save the previous
    package, units, configuration and drop-ins. Take a consistent snapshot of incoming
    (including .processing), archive, rejected and complete SQLite state with sidecars
-   and lock. Verify independent backups, hashes and a restore on isolated storage.
+   and lock. Include logs, permissions and ACLs. Verify independent backups,
+   hashes and a restore on isolated storage. Stop if claims, staging files,
+   SQLite recovery or pending gallery work remain unresolved.
 2. [ ] **Verify volumes.** Check findmnt -T for /mnt/incoming, /mnt/memories and
    /mnt/rejected inside the unprivileged container. Verify backing sources, free
    space and inodes. Reject missing volumes, aliases or nested mounts. Configure
-   distinct pre-provisioned storage tokens before first indexing where available.
+   distinct [storage tokens](docs/USER_GUIDE.md#configuration) before first
+   indexing where available. Confirm each enabled root has its expected
+   `.re_collect.identity` file before allowing writes.
 3. [ ] **Install from the reviewed source distribution.** Check the release digest,
    /usr/bin/python3 (3.11+), timezone data, ExifTool and the intended service PATH.
-   Verify the www-data account and group. From the extracted source tree run
+   Verify SQLite 3.33+ and the service account. From the extracted source tree run
    `sudo ./install.sh --system --service-user www-data --service-group www-data --systemd`.
    Add `--on-failure /absolute/path/to/alert` only with a tested independent receiver.
    Confirm `/usr/local/bin/re.collect --version` matches the reviewed source version.
@@ -44,7 +52,9 @@ sudo -u www-data -- /usr/bin/python3 -I -B /usr/local/libexec/re-collect/compati
    the example only for a new installation. Verify root ownership and group readability
    (e.g. 0640), timezone, categories, readiness, upload exclusions and identity tokens.
    Confirm /var/lib/re-collect/index.sqlite3 and /var/log/re-collect/errors.log.
-   Use the same config and account for all commands. Validate mount drop-ins on both jobs.
+   Remove unused example hooks. Use the same config and account for all commands.
+   Validate [mount dependencies](docs/USER_GUIDE.md#mount-dependencies-and-activation)
+   on both jobs. Never initialize a second database for an active archive.
 8. [ ] **Initialize and preview.** After verifying production bindings, run the commands
    below. Investigate every unexpected plan, missing file or nonzero exit before importing.
 
@@ -67,8 +77,10 @@ sudo -u www-data -- /usr/local/bin/re.collect --config /etc/re-collect/config.to
 11. [ ] **Activate only after approval.** On the target, run `sudo systemctl daemon-reload`,
     then `sudo systemctl enable --now re-collect.timer re-collect-reindex.timer`.
     A missed event can run immediately. Resume uploads in a controlled batch.
-12. [ ] **Monitor.** Inspect list-timers, journalctl for both services, errors.log, info,
-    check, hooks status, duplicate counts, storage capacity and the first weekly index.
+12. [ ] **Monitor.** Check `systemctl list-timers 're-collect*'` and
+    `journalctl -u re-collect.service -u re-collect-reindex.service`. Review
+    `errors.log`, `info`, `check`, `hooks status`, duplicate counts, storage
+    capacity and the first weekly index.
     Repeated exit 3 can mean a surviving hook or a saturated import schedule.
 13. [ ] **Roll back if necessary.** Disable both timers, pause uploads, wait for writers
     and descendants to finish and snapshot the failed state. Retain all claims, links
