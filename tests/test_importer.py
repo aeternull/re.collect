@@ -126,6 +126,26 @@ class RunTests(unittest.TestCase):
                 self.assertEqual(database.statistics(db)["files"], 2)
                 self.assertEqual(db.execute("SELECT pending FROM hook_state").fetchall(), [(1,)])
 
+    def test_ignored_input_survives_preview_and_live_duplicate(self):
+        with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            source = cfg.incoming / SOURCE
+            hidden = source.with_name(".upload")
+            hidden.write_bytes(DATA)
+            inode = hidden.stat().st_ino
+            (cfg.archive / "existing.jpg").write_bytes(DATA)
+            source.write_bytes(DATA)
+            preview = StringIO()
+            with redirect_stdout(preview), redirect_stderr(StringIO()):
+                code = main(["run", "--dry-run", "--json", "--config", str(cfg.source)])
+            self.assertEqual(code, 0)
+            self.assertEqual([f["path"] for f in json.loads(preview.getvalue())["files"]],
+                             [str(SOURCE)])
+            result, _ = self.invoke(cfg)
+            self.assertEqual(result["counts"], {"duplicate": 1})
+            self.assertEqual(hidden.stat().st_ino, inode)
+            self.assertEqual(hidden.read_bytes(), DATA)
+            self.assertFalse(any(cfg.rejected.iterdir()))
+
     def test_idle_first_and_repeat_then_first_ready(self):
         with fresh() as cfg:
             (cfg.archive / "old.jpg").write_bytes(DATA)
@@ -161,10 +181,15 @@ class RunTests(unittest.TestCase):
     def test_idle_replay_without_tool(self):
         with sandbox() as cfg:
             stop_at(cfg, "RECORDED")
+            cfg.source.write_text(cfg.source.read_text().replace(
+                "[import]", '[import]\nuploader_temp_patterns = ["*"]'))
+            replacement = cfg.incoming / SOURCE
+            replacement.write_bytes(b"new upload")
             with patch("re_collect.scanner.extract") as scan, patch("re_collect.metadata.extract") as tool:
                 result, _ = self.invoke(cfg)
                 scan.assert_not_called()
                 tool.assert_not_called()
+            self.assertEqual(replacement.read_bytes(), b"new upload")
             self.assertEqual(result["counts"]["recovered"], 1)
             self.assertFalse(claims(cfg))
 

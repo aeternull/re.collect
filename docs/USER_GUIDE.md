@@ -148,7 +148,17 @@ users, years and unsorted files. A separate category may keep the same bytes.
 
 Scan walks `incoming/user/category/...` in category and relative path byte order.
 It skips symlinks, special files, reserved entries and configured temporary names.
-Unknown categories are reported without traversal.
+Discovery skips every incoming name beginning with a dot, including hidden
+uploaders, configured categories and nested directories. It leaves these
+entries in place. Visible unknown categories are reported without traversal.
+The same rules apply to scan, dry-run and live import.
+
+In `[import]`, `uploader_temp_patterns = ["*.part", "*.partial"]` would also
+skip matching regular files by basename, case-sensitively. The default is
+`[]`. A directory called `trip.part` is still traversed within a visible
+configured category. When an uploader renames a temporary file to a visible
+final name, normal readiness checks apply. Storage identity checks, archive
+indexing and recovery of existing claims operate independently of discovery.
 
 Choose one readiness policy in the TOML `[import]` section.
 

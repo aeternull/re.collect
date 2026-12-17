@@ -89,6 +89,29 @@ class ScannerTests(Incoming):
         self.wait.assert_not_called()
         self.runner.assert_not_called()
 
+    def test_hidden_entries_and_temporary_publication(self):
+        for relative in (".user/a/file", "u/.unknown/file", "u/a/.empty",
+                         "u/a/trip/.uploads/file", "u/a/.photo.jpg", "u/a/upload.partial"):
+            path = self.cfg.incoming / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        self.assertEqual(self.analyze(), [])
+        self.wait.assert_not_called()
+        self.runner.assert_not_called()
+
+        folder = self.folder / "trip.partial"
+        folder.mkdir()
+        visible = folder / "photo.PARTIAL"
+        (self.folder / "upload.partial").write_bytes(b"fixture")
+        (self.folder / "upload.partial").rename(visible)
+        for policy in ("stable", "atomic"):
+            with self.subTest(policy=policy):
+                self.wait.reset_mock()
+                self.cfg = replace(self.cfg, readiness=policy)
+                found = self.analyze()
+                self.assertEqual([f.path for f in found], [visible.relative_to(self.cfg.incoming)])
+                self.assertEqual(self.wait.call_count, int(policy == "stable"))
+
     def test_age(self):
         path = self.folder/'file'
         path.write_bytes(b'abc')
@@ -131,6 +154,9 @@ class ScannerTests(Incoming):
 
     def test_identity(self):
         self.cfg = replace(self.cfg, storage_identity={'incoming':'token'})
+        self.assertEqual(self.analyze()[0].analysis.status, 'error')
+        (self.folder / '.upload').touch()
+        (self.cfg.incoming/'.re_collect.identity').write_text('wrong')
         self.assertEqual(self.analyze()[0].analysis.status, 'error')
         (self.cfg.incoming/'.re_collect.identity').write_text('token\n')
         self.assertFalse(self.analyze())

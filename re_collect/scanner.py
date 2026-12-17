@@ -75,6 +75,8 @@ def _discover(cfg: Config, now_ns: int, results: dict[Path, Analysis],
                 for name in names:
                     if name in RESERVED:
                         continue
+                    if name.startswith("."):
+                        continue
                     relative = parent / name
                     try:
                         entry = os.stat(name, dir_fd=fd, follow_symlinks=False)

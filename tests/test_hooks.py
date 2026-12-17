@@ -101,6 +101,7 @@ class HookTests(unittest.TestCase):
             command = python("import os,sys;sys.exit(not os.path.exists(sys.argv[1]))", flag)
             configure(cfg, [("gallery", command)], [("n", capture(log))])
             (cfg.incoming / SOURCE).write_bytes(DATA)
+            (cfg.incoming / SOURCE).with_name(".upload").touch()
             now = 1800000000
             for i, delay in enumerate((300, 900, 1800, 3600, 7200), 1):
                 with patch("re_collect.hooks.time.time", return_value=now):
