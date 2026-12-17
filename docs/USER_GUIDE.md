@@ -205,6 +205,32 @@ choosing the first occurrence of repeated times and skipping nonexistent times.
 Invalid, future and too-early dates fall through to the next candidate. Conflicts
 of at least one hour are reported. Missing capture dates remain undated.
 
+### Optional cleanup of empty incoming directories
+
+Set `[import].cleanup_empty_dirs = true` to prune visible subdirectories
+below configured incoming user/category pairs after live import and before
+gallery hooks. Cleanup defaults to false. `cleanup_empty_dirs_min_age`
+defaults to 86400 seconds and accepts a positive integer. Enabled cleanup
+also walks incoming on idle runs. A read-only command or manual hook retry
+does not run it. Import errors, outstanding recovery conflicts and shutdown
+skip cleanup. Cleanup alone queues no gallery work or notification.
+
+The importer walks children first and uses directory mtime as the age
+estimate. Removing a child refreshes its parent's mtime. A newly empty
+parent can qualify on a later run after the threshold elapses. User and
+category roots, hidden and reserved directories, unknown categories and
+symlinks are preserved. Any entry, including an ignored temporary file,
+keeps its containing directory nonempty.
+
+Upload clients do not share the importer's lock. The importer rechecks
+storage, directory identity and age before calling `rmdir`. If a client
+creates a file first, the kernel refuses to remove the directory. A client
+that needs an empty directory may see it disappear and must recreate the
+path and retry. Linux cannot atomically compare inode and mtime with
+`rmdir`: a concurrent rename or substitution in the final window can
+remove an empty directory different from the one checked. Enable cleanup
+only where clients tolerate these races.
+
 ### Pixel filename timestamps
 
 Interpret the strict `PXL_YYYYMMDD_HHMMSSmmm` fallback as UTC, then convert
@@ -512,7 +538,7 @@ locks, logs or databases. Filesystem reads may update access times.
 | Section | Settings |
 |---|---|
 | paths | Required absolute incoming, archive and rejected paths. Optional database file. |
-| import | timezone, readiness, min_file_age (120 s), stability_interval (5 s), min_year (1900), normalize_mtime (true), photo_extensions, video_extensions and uploader_temp_patterns (empty). |
+| import | timezone, readiness, min_file_age (120 s), stability_interval (5 s), min_year (1900), normalize_mtime (true), photo_extensions, video_extensions, uploader_temp_patterns (empty), cleanup_empty_dirs (false), cleanup_empty_dirs_min_age (86400 s). |
 | categories.NAME | Required destination relative to the archive. One category may use the root marker ".". |
 | storage_identity | Optional single-line incoming, archive and rejected tokens. |
 | logging | level, error_file, max_bytes and backup_count. |

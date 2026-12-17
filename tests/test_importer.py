@@ -11,10 +11,11 @@ import shutil
 import signal
 import stat
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
-from re_collect import archive, database, recovery, storage
+from re_collect import archive, database, importer, recovery, storage
 from re_collect.cli import main
 from re_collect.config import load_config
 from re_collect.metadata import Analysis
@@ -66,6 +67,110 @@ class RunTests(unittest.TestCase):
         result = json.loads(out.getvalue())
         self.assertEqual(result["exit_code"], expected)
         return result, err.getvalue()
+
+    def enable_cleanup(self, cfg):
+        cfg.source.write_text(cfg.source.read_text().replace(
+            "[import]", "[import]\ncleanup_empty_dirs=true\ncleanup_empty_dirs_min_age=5"))
+        return load_config(cfg.source)
+
+    def test_cleanup_age_boundaries_postorder_and_protected_entries(self):
+        with fresh() as cfg:
+            cfg = self.enable_cleanup(cfg)
+            root = cfg.incoming
+            now = time.time_ns()
+            cutoff = now - 5 * 10**9
+            protected = [".u/photos/keep", "u/.unknown/keep", "u/unknown/keep",
+                         "u/photos/.hidden/keep", "u/photos/occupied/.entry",
+                         "u/photos/linked", "u/photos/too-young", "u/photos/future"]
+            for name in protected + ["u/photos/tree/leaf", "u/photos/exact"]:
+                (root / name).mkdir(parents=True)
+            (root / "u/photos/linked/link").symlink_to(root / "u/unknown")
+            for path in root.rglob("*"):
+                if not path.is_symlink():
+                    os.utime(path, ns=(cutoff, cutoff))
+            for name, stamp in (("too-young", cutoff+1), ("future", now+1)):
+                os.utime(root / "u/photos" / name, ns=(stamp, stamp))
+            with patch("re_collect.importer.time.time_ns", return_value=now):
+                result, _ = self.invoke(cfg)
+            self.assertFalse(result["hooks"])
+            for name in protected + ["u/photos", "u", "u/photos/tree"]:
+                self.assertTrue((root / name).is_dir(), name)
+            self.assertFalse((root / "u/photos/exact").exists())
+            self.assertFalse((root / "u/photos/tree/leaf").exists())
+            parent = root / "u/photos/tree"
+            with patch("re_collect.importer.time.time_ns", return_value=parent.stat().st_mtime_ns + 5*10**9):
+                self.invoke(cfg)
+            self.assertFalse(parent.exists())
+            self.assertTrue((root / "u/photos").is_dir())
+
+    def test_cleanup_only_enabled_live_run(self):
+        with fresh() as cfg, patch.object(importer, "_cleanup_empty_dirs") as cleanup:
+            self.invoke(cfg)
+            cfg = self.enable_cleanup(cfg)
+            for args in (["scan"], ["run", "--dry-run"], ["hooks", "retry"]):
+                with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                    self.assertEqual(main([*args, "--config", str(cfg.source)]), 0)
+            cleanup.assert_not_called()
+            self.invoke(cfg)
+            cleanup.assert_called_once()
+
+    def test_cleanup_races_and_permission_error(self):
+        for action in ("upload", "disappear", "permission"):
+            with self.subTest(action=action), fresh() as cfg:
+                cfg = self.enable_cleanup(cfg)
+                target = cfg.incoming / SOURCE.parent
+                os.utime(target, (1, 1))
+                remove = os.rmdir
+                def race(name, *, dir_fd):
+                    if action == "upload":
+                        (target / ".new").write_bytes(DATA)
+                    elif action == "disappear":
+                        remove(name, dir_fd=dir_fd)
+                    else:
+                        raise PermissionError(errno.EACCES, "cleanup denied")
+                    remove(name, dir_fd=dir_fd)
+                with patch("os.rmdir", side_effect=race):
+                    result, _ = self.invoke(cfg, int(action == "permission"))
+                if action == "upload":
+                    self.assertEqual((target / ".new").read_bytes(), DATA)
+                elif action == "permission":
+                    self.assertIn("cleanup denied", result["error"])
+                else:
+                    self.assertFalse(target.exists())
+
+    def test_cleanup_revalidates_before_removal(self):
+        for action in ("replace", "stop", "mount", "binding"):
+            with self.subTest(action=action), fresh() as cfg:
+                cfg = self.enable_cleanup(cfg)
+                target = cfg.incoming / SOURCE.parent
+                os.utime(target, (1, 1))
+                with database.writer(cfg) as db:
+                    verify = database.verify_binding
+                    calls = 0
+                    def change(*args):
+                        nonlocal calls
+                        calls += 1
+                        verify(*args)
+                        if calls == 2:
+                            if action == "replace":
+                                target.rename(target.with_name(".saved"))
+                                target.mkdir()
+                                os.utime(target, (1, 1))
+                            elif action == "binding":
+                                raise database.StateError("Storage binding changed")
+                    def stop():
+                        if action == "stop" and calls == 2:
+                            raise importer.Stopped()
+                    with patch.object(database, "verify_binding", side_effect=change):
+                        if action == "mount":
+                            with patch.object(importer, "same_mount", side_effect=OSError(errno.EXDEV, "mount")), self.assertRaises(OSError):
+                                importer._cleanup_empty_dirs(cfg, db, stop)
+                        elif action in ("binding", "stop"):
+                            with self.assertRaises(database.StateError if action == "binding" else importer.Stopped):
+                                importer._cleanup_empty_dirs(cfg, db, stop)
+                        else:
+                            importer._cleanup_empty_dirs(cfg, db, stop)
+                    self.assertTrue(target.is_dir())
 
     def test_read_budgets_and_descriptor_lifetime(self):
         for outcome, reads in (("imported", 4), ("undated", 4), ("rejected", 4), ("duplicate", 3)):
@@ -195,6 +300,7 @@ class RunTests(unittest.TestCase):
 
     def test_live_failure_and_recovery_conflict_allow_independent_work(self):
         with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            cfg = self.enable_cleanup(cfg)
             first = cfg.incoming / SOURCE
             first.write_bytes(DATA)
             other = first.with_name("z.jpg")
@@ -206,7 +312,7 @@ class RunTests(unittest.TestCase):
                     raise PermissionError(errno.EACCES, "local conflict")
                 return original(transfer)
 
-            with patch.object(recovery.Transfer, "stage", stage):
+            with patch.object(recovery.Transfer, "stage", stage), patch.object(importer, "_cleanup_empty_dirs") as cleanup:
                 for i in range(2):
                     result, _ = self.invoke(cfg, 1)
                     self.assertEqual(result["counts"], {"error": 1, "imported": 1})
@@ -214,6 +320,7 @@ class RunTests(unittest.TestCase):
                     self.assertFalse(other.exists())
                     if not i:
                         other.write_bytes(b"next")
+                cleanup.assert_not_called()
             result, _ = self.invoke(cfg)
             self.assertEqual(result["counts"]["recovered"], 1)
             self.assertEqual((cfg.archive / TARGET).read_bytes(), DATA)

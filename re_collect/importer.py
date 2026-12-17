@@ -1,14 +1,19 @@
 """One sequential, exclusively locked import batch."""
 
 from contextlib import contextmanager, ExitStack
+import errno
 import logging
+import os
+from pathlib import Path
+import stat
 import signal
 import sqlite3
 import threading
 import time
 
 from . import archive, database, hooks, recovery, scanner
-from .config import Config, ConfigError
+from .config import Config, ConfigError, RESERVED
+from .filesystem import directory, same_mount
 from .locking import ensure_directory, LockBusy
 from .reporting import BatchReport
 from .logging_setup import console, persistent
@@ -48,6 +53,77 @@ def shutdown_signals():
                 previous = signal.signal(sig, stop.request)
                 stack.callback(signal.signal, sig, previous)
         yield stop
+
+
+def _cleanup_empty_dirs(cfg, db, check_stop):
+    """Prune visible subdirectories of configured incoming categories in postorder."""
+    cutoff = time.time_ns() - cfg.cleanup_empty_dirs_min_age * 10**9
+    db.check_paths(cfg)
+    database.verify_binding(db, cfg)
+    with directory(cfg.incoming) as root:
+        # Keep directory identities across visits without holding one fd per level.
+        stack = [(Path("."), os.fstat(root), False)]
+        while stack:
+            check_stop()
+            rel, expected, visited = stack.pop()
+            try:
+                with directory(cfg.incoming / rel) as fd:
+                    same_mount(root, fd)
+                    current = os.fstat(fd)
+                    if not os.path.samestat(expected, current):
+                        continue
+                    if visited:
+                        if current.st_mtime_ns > cutoff:
+                            continue
+                        try:
+                            db.check_paths(cfg)
+                            database.verify_binding(db, cfg)
+                        except (FileNotFoundError, NotADirectoryError) as exc:
+                            raise database.StateError("Storage unavailable during cleanup") from exc
+                        with directory((cfg.incoming / rel).parent) as parent:
+                            same_mount(root, parent)
+                            check_stop()
+                            named = os.stat(rel.name, dir_fd=parent, follow_symlinks=False)
+                            if os.path.samestat(current, named) and named.st_mtime_ns <= cutoff:
+                                try:
+                                    os.rmdir(rel.name, dir_fd=parent)
+                                except OSError as exc:
+                                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                                        raise
+                        continue
+
+                    depth = len(rel.parts)
+                    listing = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+                    try:
+                        names = sorted(os.listdir(listing), key=os.fsencode, reverse=True)
+                    finally:
+                        os.close(listing)
+                    # rmdir checks emptiness atomically. Revisit parents only after
+                    # their children, using the parent's then-current mtime.
+                    children = []
+                    occupied = False
+                    for name in names:
+                        check_stop()
+                        if (name in RESERVED or name.startswith(".")
+                                or (depth == 1 and name not in cfg.categories)):
+                            occupied = True
+                            continue
+                        try:
+                            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                        except FileNotFoundError:
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            children.append((rel / name, info, False))
+                        else:
+                            occupied = True
+                    if depth > 2 and not occupied:
+                        stack.append((rel, current, True))
+                    stack.extend(children)
+            except (FileNotFoundError, NotADirectoryError):
+                # Concurrent removal or replacement of a traversal component.
+                continue
+    db.check_paths(cfg)
+    database.verify_binding(db, cfg)
 
 
 class Batch:
@@ -91,6 +167,10 @@ class Batch:
                 self.results.report(row, "error")
             else:
                 self.results.complete(op, row)
+
+        if self.cfg.cleanup_empty_dirs and not self.results.counts["error"] and not session.blocked:
+            self.stop.check()
+            _cleanup_empty_dirs(self.cfg, db, self.stop.check)
 
 
 FAILURES = (OSError, sqlite3.Error, database.StateError, ValueError, LockBusy)

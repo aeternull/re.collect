@@ -102,10 +102,16 @@ class HookTests(unittest.TestCase):
             configure(cfg, [("gallery", command)], [("n", capture(log))])
             (cfg.incoming / SOURCE).write_bytes(DATA)
             (cfg.incoming / SOURCE).with_name(".upload").touch()
+            cfg.source.write_text(cfg.source.read_text().replace(
+                "[import]", "[import]\ncleanup_empty_dirs=true"))
+            old = (cfg.incoming / SOURCE).parent / "empty"
+            old.mkdir()
+            os.utime(old, (1, 1))
             now = 1800000000
             for i, delay in enumerate((300, 900, 1800, 3600, 7200), 1):
                 with patch("re_collect.hooks.time.time", return_value=now):
                     result, _ = self.invoke(cfg, code=1)
+                    self.assertFalse(old.exists())
                     row = self.status(cfg)["gallery"]
                     self.assertEqual(row["failures"], i)
                     self.assertEqual(row["next_attempt"], now + delay)

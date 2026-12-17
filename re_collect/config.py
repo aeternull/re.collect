@@ -53,6 +53,8 @@ class Config:
     storage_identity: dict[str, str]
     timezone: ZoneInfo
     readiness: str
+    cleanup_empty_dirs: bool
+    cleanup_empty_dirs_min_age: int
     min_file_age: int
     stability_interval: int
     min_year: int
@@ -192,7 +194,7 @@ def _parse(source: Path, data: dict) -> Config:
     paths = _table(data.get("paths"), "paths", "incoming archive rejected database")
     media = _table(data.get("import", {}), "import",
                    "timezone readiness min_file_age stability_interval min_year normalize_mtime "
-                   "photo_extensions video_extensions uploader_temp_patterns")
+                   "photo_extensions video_extensions uploader_temp_patterns cleanup_empty_dirs cleanup_empty_dirs_min_age")
     logs = _table(data.get("logging", {}), "logging", "error_file level max_bytes backup_count")
     hooks = _table(data.get("hooks", {}), "hooks", "post_import post_run timeout retry_delays")
     markers = _table(data.get("storage_identity", {}), "storage_identity", " ".join(ROOTS))
@@ -213,6 +215,9 @@ def _parse(source: Path, data: dict) -> Config:
     logging = LogSettings(error_file, level,
                           _integer(logs.get("max_bytes", 5242880), "max_bytes"),
                           _integer(logs.get("backup_count", 5), "backup_count"))
+    cleanup = media.get("cleanup_empty_dirs", False)
+    if type(cleanup) is not bool:
+        raise ConfigError("cleanup_empty_dirs must be a boolean")
     normalize = media.get("normalize_mtime", True)
     year = _integer(media.get("min_year", 1900), "min_year")
     if type(normalize) is not bool or year > 9999:
@@ -235,6 +240,9 @@ def _parse(source: Path, data: dict) -> Config:
         source=source, **{key: _absolute(paths.get(key), key) for key in ROOTS},
         database=database, categories=_categories(data.get("categories")),
         storage_identity=markers, timezone=_timezone(media),
+        cleanup_empty_dirs=cleanup,
+        cleanup_empty_dirs_min_age=_integer(media.get("cleanup_empty_dirs_min_age", 86400),
+                                            "cleanup_empty_dirs_min_age"),
         min_file_age=_integer(media.get("min_file_age", 120), "min_file_age", 0),
         stability_interval=_integer(media.get("stability_interval", 5), "stability_interval"),
         min_year=year, normalize_mtime=normalize, photo_extensions=photos,

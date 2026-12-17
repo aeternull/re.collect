@@ -44,6 +44,8 @@ destination = "."
         self.assertEqual(cfg.lock, self.base / '.local/share/re-collect/import.lock')
         self.assertEqual(cfg.logging.error_file, self.base / '.local/state/re-collect/errors.log')
         self.assertEqual(cfg.retry_delays, (300, 900, 1800, 3600, 7200))
+        self.assertFalse(cfg.cleanup_empty_dirs)
+        self.assertEqual(cfg.cleanup_empty_dirs_min_age, 86400)
         self.assertTrue(cfg.normalize_mtime)
         self.assertEqual(cfg.timezone.key, "local")
         self.assertFalse(cfg.hooks)
@@ -93,7 +95,10 @@ destination = "."
 
     def test_bad_settings(self):
         for setting in ['stability_interval=0', 'min_file_age=-1', 'min_year=10000',
-                        'normalize_mtime=1', 'timezone="Missing/Zone"', 'typo=true',
+                        'cleanup_empty_dirs=1', 'cleanup_empty_dirs="true"',
+                        'cleanup_empty_dirs_min_age=0', 'cleanup_empty_dirs_min_age=-1',
+                        'cleanup_empty_dirs_min_age=true', 'cleanup_empty_dirs_min_age=1.5',
+                        'cleanup_empty_dirs_min_age="1"', 'normalize_mtime=1', 'timezone="Missing/Zone"', 'typo=true',
                         'video_extensions=["jpg"]', 'photo_extensions=["JPG","jpg"]',
                         'photo_extensions=[]\nvideo_extensions=[]', 'min_year=true',
                         'uploader_temp_patterns=["sub/*"]']:

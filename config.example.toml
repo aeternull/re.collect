@@ -21,6 +21,9 @@ stability_interval = 5
 # Incoming discovery skips dot-prefixed names at every level. Optional
 # case-sensitive file basename patterns include "*.part" and "*.partial".
 uploader_temp_patterns = []
+# Remove old empty subdirectories under incoming user/category roots after a live run.
+cleanup_empty_dirs = false
+cleanup_empty_dirs_min_age = 86400
 min_year = 1900
 normalize_mtime = true
 photo_extensions = ["jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif", "tif", "tiff", "dng", "cr2", "cr3", "nef", "arw", "raf"]
