@@ -13,7 +13,17 @@ from .filesystem import check_mounts, directory
 from .scanner import Finding, scan
 
 
-def destination(cfg: Config, item: Finding, year: int) -> tuple[Path, Path]:
+def check_archive_target(cfg: Config, category: str, relative: Path) -> None:
+    with directory(cfg.archive) as root:
+        limit = os.fpathconf(root, "PC_PATH_MAX")
+        if limit >= 0 and len(os.fsencode(relative)) >= limit:
+            raise StateError("Archive-relative destination path too long")
+    if owner(cfg, relative) != category or any(
+            dest.is_relative_to(relative) for dest in cfg.categories.values()):
+        raise StateError("Destination conflicts with category layout")
+
+
+def destination(cfg: Config, item: Finding, year: int, *, templates=None) -> tuple[Path, Path]:
     path, media = item.path, item.analysis
     if path.is_absolute() or '..' in path.parts or len(path.parts) < 3:
         raise StateError("Invalid source path")
@@ -29,15 +39,18 @@ def destination(cfg: Config, item: Finding, year: int) -> tuple[Path, Path]:
     capture = media.capture.instant
     if capture:
         local = capture.astimezone(cfg.timezone)
-        stamp = local.isoformat(timespec="seconds")[:19].replace("T", "_").replace(":", "-")
-        relative = base / stamp[:4] / stamp[5:7] / f"{stamp}.{media.extension.lower()}"
+        folder, stem = templates if templates is not None else (cfg.dated_directory, cfg.dated_stem)
+        months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        fields = dict(YYYY=f"{local.year:04d}", MM=f"{local.month:02d}", MMM=months[local.month-1],
+                      DD=f"{local.day:02d}", hh=f"{local.hour:02d}", mm=f"{local.minute:02d}",
+                      ss=f"{local.second:02d}")
+        relative = base / folder.format_map(fields) / (stem.format_map(fields) + "." + media.extension.lower())
     else:
         name = path.name
         if media.corrected:
             name = path.stem + "." + media.extension
         relative = base / "unsorted" / f"{year:04d}" / name
-    if owner(cfg, relative) != category:
-        raise StateError("Destination outside category")
+    check_archive_target(cfg, category, relative)
     return cfg.archive, relative
 
 
@@ -116,6 +129,8 @@ def _plans(cfg: Config, findings: list[Finding], year: int,
                     row.update(action="duplicate", destination=str(match))
                     continue
             target = available(root, relative, reserved, cursors=cursors)
+            if root == cfg.archive:
+                check_archive_target(cfg, category, target.relative_to(root))
             reserved.add(target)
             if root == cfg.archive:
                 seen[key] = target

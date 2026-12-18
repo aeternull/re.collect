@@ -23,6 +23,21 @@ class ConfigError(ValueError):
     """Invalid configuration or unsafe storage layout."""
 
 
+DEFAULT_DIRECTORY = "{YYYY}/{MM}"
+DEFAULT_STEM = "{YYYY}-{MM}-{DD}_{hh}-{mm}-{ss}"
+_COMPONENT = re.compile(r"(?:[A-Za-z0-9_-]|\{(?:YYYY|MMM|MM|DD|hh|mm|ss)\})+")
+
+
+def validate_templates(directory, stem):
+    if not isinstance(directory, str) or not isinstance(stem, str):
+        raise ConfigError("Expected text for dated naming templates")
+    parts = [] if directory == "." else directory.split("/")
+    if not all(_COMPONENT.fullmatch(part) for part in [*parts, stem]):
+        raise ConfigError("Invalid dated naming template")
+    if parts and parts[0] == "unsorted":
+        raise ConfigError("Reserved dated directory: unsorted")
+
+
 @dataclass(frozen=True)
 class Hook:
     id: str
@@ -66,6 +81,8 @@ class Config:
     hooks: tuple[Hook, ...]
     retry_delays: tuple[int, ...]
     timeout: int
+    dated_directory: str = DEFAULT_DIRECTORY
+    dated_stem: str = DEFAULT_STEM
     notifications: tuple[Notification, ...] = ()
 
     @property
@@ -190,7 +207,7 @@ def _reject_old_defaults(folder: Path) -> None:
 
 
 def _parse(source: Path, data: dict) -> Config:
-    _table(data, "config", "paths import categories logging hooks storage_identity")
+    _table(data, "config", "paths import categories logging hooks storage_identity naming")
     paths = _table(data.get("paths"), "paths", "incoming archive rejected database")
     media = _table(data.get("import", {}), "import",
                    "timezone readiness min_file_age stability_interval min_year normalize_mtime "
@@ -236,7 +253,11 @@ def _parse(source: Path, data: dict) -> Config:
     readiness = media.get("readiness", "stable")
     if readiness not in ("stable", "atomic"):
         raise ConfigError("readiness must be stable or atomic")
-    cfg = Config(readiness=readiness,
+    naming = _table(data.get("naming", {}), "naming", "dated_directory dated_stem")
+    folder = naming.get("dated_directory", DEFAULT_DIRECTORY)
+    stem = naming.get("dated_stem", DEFAULT_STEM)
+    validate_templates(folder, stem)
+    cfg = Config(readiness=readiness, dated_directory=folder, dated_stem=stem,
         source=source, **{key: _absolute(paths.get(key), key) for key in ROOTS},
         database=database, categories=_categories(data.get("categories")),
         storage_identity=markers, timezone=_timezone(media),

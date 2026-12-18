@@ -237,6 +237,32 @@ Interpret the strict `PXL_YYYYMMDD_HHMMSSmmm` fallback as UTC, then convert
 to the archive timezone. In Europe/Kyiv, `PXL_20260101_230000000.jpg` resolves
 to January 2 at 01:00 local time. Embedded dates retain priority.
 
+## Dated archive names
+
+The optional global `[naming]` table controls new dated imports within each
+category destination. The defaults are shown in config.example.toml. For
+example, `dated_directory = "{YYYY}/{MMM}"` and `dated_stem = "IMG_{DD}_{hh}{mm}{ss}"`
+produce `2026/Jan/IMG_01_030405.jpg`. Use `"."` for a flat category.
+Fields use archive-local capture time.
+
+| Field | Meaning | Example |
+|---|---|---|
+| `{YYYY}` | Four-digit year | 2026 |
+| `{MM}` | Two-digit month | 01 |
+| `{MMM}` | Fixed English month abbreviation, Jan–Dec | Jan |
+| `{DD}` | Day of month | 09 |
+| `{hh}` | Hour on the 24-hour clock | 14 |
+| `{mm}` | Minute | 05 |
+| `{ss}` | Second | 03 |
+
+Literal characters are ASCII letters, digits, hyphens and underscores.
+Only the directory template accepts slash-separated components. The detected
+extension and collision suffix are supplied automatically. Existing paths
+remain valid for deduplication and indexing. Undated and rejected inputs
+retain their original naming rules. Recovery uses the policy captured when
+the import started, including when a changed claim requires fresh analysis.
+Custom output names do not extend the filename timestamp parser.
+
 ## Archive index and planning
 
 - `reindex` initializes the SQLite index or reconciles existing rows. It reuses

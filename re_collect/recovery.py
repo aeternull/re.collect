@@ -15,7 +15,7 @@ from typing import Callable, Iterator
 from uuid import uuid4
 
 from . import archive, database, metadata, naming, storage
-from .config import Config, RESERVED
+from .config import Config, RESERVED, DEFAULT_DIRECTORY, DEFAULT_STEM, validate_templates
 from .database import StateError
 from .filesystem import directory, same_mount
 from .locking import sync_directory
@@ -52,8 +52,18 @@ class Intent:
     readiness: str = "stable"
     analysis_digest: str = ""
     resetting: bool = False
+    dated_directory: str = DEFAULT_DIRECTORY
+    dated_stem: str = DEFAULT_STEM
     cancelling: bool = False
     analysis: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_payload(cls, data):
+        values = json.loads(data)
+        require(isinstance(values, dict), "Invalid recovery payload")
+        require(("dated_directory" in values) == ("dated_stem" in values),
+                "Incomplete recovery naming policy")
+        return cls(**values)
 
     @property
     def category(self) -> str:
@@ -69,6 +79,7 @@ class Intent:
 
     def validate(self, cfg: Config) -> None:
         require(bool(re.fullmatch("[0-9a-f]{32}", self.id)), "Invalid operation ID")
+        validate_templates(self.dated_directory, self.dated_stem)
         source = Path(self.source)
         require(not source.is_absolute() and len(source.parts) >= 3
                 and not set(source.parts).intersection(RESERVED | {'..'})
@@ -378,7 +389,7 @@ class Transfer:
                         single=True, fresh=True)
         item = Finding(Path(op.source), analysis, Fingerprint.from_stat(info))
         year = datetime.fromisoformat(op.batch).year
-        root, base = naming.destination(self.cfg, item, year)
+        root, base = naming.destination(self.cfg, item, year, templates=(op.dated_directory, op.dated_stem))
         if op.target_dir and op.kind != "duplicate":
             with self.target_directory() as folder:
                 temp = lookup(folder, op.temporary)
@@ -447,7 +458,7 @@ class Transfer:
     def reserved_targets(self) -> set[Path]:
         reserved = set()
         for data, in self.db.execute("SELECT payload FROM recovery_intents WHERE id<>?", (self.op.id,)):
-            other = Intent(**json.loads(data))
+            other = Intent.from_payload(data)
             other.validate(self.cfg)
             if other.target:
                 root = self.cfg.rejected if other.kind == "rejected" else self.cfg.archive
@@ -457,7 +468,10 @@ class Transfer:
     def choose_target(self) -> None:
         target = naming.available(self.root, Path(self.op.base), self.reserved_targets(),
                                   cursors=self.cursors)
-        self.op.target = str(target.relative_to(self.root))
+        relative = target.relative_to(self.root)
+        if self.op.kind == "archive":
+            naming.check_archive_target(self.cfg, self.op.category, relative)
+        self.op.target = str(relative)
 
     def stage(self) -> None:
         op = self.op
@@ -758,7 +772,7 @@ class Storage:
                 break
             cursor, key, state, data = row
             try:
-                op = Intent(**json.loads(data))
+                op = Intent.from_payload(data)
                 require(key == op.id and state == op.state, "Inconsistent recovery record")
                 op.validate(self.cfg)
             except (TypeError, ValueError, KeyError, IndexError, AttributeError) as exc:
@@ -863,6 +877,7 @@ class Storage:
                     database.binding(cfg), self.batch.isoformat(),
                     "rejected" if root == cfg.rejected else "archive", str(base),
                     mtime, hook_snapshot(cfg), self.controls, analysis=analysis_evidence(item),
+                    dated_directory=cfg.dated_directory, dated_stem=cfg.dated_stem,
                     original_dir=original_dir, readiness=cfg.readiness, analysis_digest=digest)
         transfer = Transfer(cfg, self.db, op, self.checkpoint)
         transfer.guard()

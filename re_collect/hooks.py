@@ -1,6 +1,5 @@
 """Locked gallery scheduling and best-effort external notifications."""
 
-import json
 import logging
 import math
 import os
@@ -111,7 +110,7 @@ def status(db, cfg: Config, *, manual: bool = False) -> list[dict]:
     expected = recovery.hook_snapshot(cfg)
     for data, in db.execute("SELECT payload FROM recovery_intents"):
         try:
-            op = recovery.Intent(**json.loads(data))
+            op = recovery.Intent.from_payload(data)
             op.validate(cfg)
             if manual and op.uncertain:
                 raise StateError("Uncertain durability: inspect state before retry")

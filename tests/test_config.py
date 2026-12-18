@@ -105,6 +105,15 @@ destination = "."
             with self.subTest(setting=setting), self.assertRaises(ConfigError):
                 self.parse('[import]\n' + setting)
 
+    def test_invalid_naming(self):
+        for value in ("/root", "a//b", "a/", "../x", ".processing", ".re_collect.identity", "{YYYY!r}",
+                      "{YYYY.year}", "{MMM:>8}", "{unknown}", "{}", "{", "unsorted"):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                self.parse(f'[naming]\ndated_directory="{value}"')
+        for setting in ('dated_stem="x/y"', 'dated_stem=""', 'dated_stem=2', 'other="x"'):
+            with self.assertRaises(ConfigError):
+                self.parse("[naming]\n" + setting)
+
     def test_bad_tables(self):
         hook = '[[hooks.post_import]]\nid="x"\ncommand=["/example"]\n'
         for item in ['[logging]\nlevel="unknown"', '[logging]\nbackup_count=0',

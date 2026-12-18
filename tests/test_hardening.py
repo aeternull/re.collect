@@ -65,6 +65,20 @@ class HardeningTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     filesystem.same_mount(a, b)
 
+    def test_custom_destination_on_nested_mount(self):
+        with sandbox() as cfg:
+            cfg = replace(cfg, dated_directory="{MMM}", dated_stem="photo")
+            _, dest = naming.destination(cfg, finding(cfg), 2024)
+            self.assertEqual(dest, Path("Jan/photo.jpg"))
+            mount = os.fsencode(cfg.archive / dest.parent)
+            line = b"52 21 8:1 / " + mount + b" rw - ext4 /dev/x rw\n"
+            with patch("re_collect.filesystem.open", return_value=io.BytesIO(line)):
+                with self.assertRaises(OSError) as exc:
+                    with database.writer(cfg):
+                        self.fail("Nested mount accepted")
+            self.assertEqual(exc.exception.errno, errno.EXDEV)
+            self.assertEqual((cfg.incoming / SOURCE).read_bytes(), DATA)
+
     def test_schema_prefix(self):
         with sandbox() as cfg:
             with database.writer(cfg) as db:
@@ -217,6 +231,45 @@ class HardeningTests(unittest.TestCase):
                     self.assertEqual(claims(cfg)[0].read_bytes(),
                                      DATA + (b"more" if action == "write" else b""))
                     self.assertEqual(dst.read_bytes(), DATA if action == "write" else b"unrelated")
+
+    def test_partial_naming_policy_blocks_recovery(self):
+        for key in ("dated_directory", "dated_stem"):
+            with self.subTest(key=key), sandbox() as cfg:
+                stop_at(cfg, "CLAIMED")
+                saved = intent(cfg)
+                del saved[key]
+                with database.writer(cfg) as db:
+                    db.execute("UPDATE recovery_intents SET payload=?", (json.dumps(saved).encode(),))
+                    db.commit()
+                with self.assertRaisesRegex(database.StateError, "Incomplete recovery naming"):
+                    recover(cfg)
+                self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
+                self.assertEqual(intent(cfg), saved)
+
+    def test_reanalysis_keeps_original_naming_policy(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), sandbox() as cfg:
+                if not legacy:
+                    with cfg.source.open("a") as stream:
+                        stream.write('\n[naming]\ndated_directory="{MMM}"\ndated_stem="saved"\n')
+                stop_at(cfg, "CLAIMED")
+                if legacy:
+                    saved = intent(cfg)
+                    del saved["dated_directory"], saved["dated_stem"]
+                    with database.writer(cfg) as db:
+                        db.execute("UPDATE recovery_intents SET payload=?", (json.dumps(saved).encode(),))
+                        db.commit()
+                claims(cfg)[0].write_bytes(b"changed")
+                cfg.source.write_text(cfg.source.read_text().split("[naming]")[0] +
+                                      '[naming]\ndated_directory="new"\ndated_stem="new"\n')
+                cfg = load_config(cfg.source)
+                with patch("re_collect.recovery.time.sleep"), patch(
+                    "re_collect.metadata.extract", side_effect=lambda fds: {
+                        fd: {"File:FileType": "JPEG", "ExifIFD:DateTimeOriginal": "2024:01:02 03:04:05"}
+                        for fd in fds}):
+                    final, = recover(cfg)
+                self.assertEqual(final, cfg.archive / (TARGET if legacy else Path("Jan/saved.jpg")))
+                self.assertEqual(final.read_bytes(), b"changed")
 
     def test_reanalyze_after_restart(self):
         for event in ("renamed", "CLAIMED", "PLANNED", "STAGED"):

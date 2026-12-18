@@ -336,6 +336,37 @@ with writer(cfg) as db:
             self.assertEqual(c['destination'],a['destination'])
             self.assertIn('/personal/private/2026/01/',d['destination'])
 
+    def test_custom_layout(self):
+        item = self.finding("u/all/test.jpg")
+        for month, label in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1):
+            instant = item.analysis.capture.instant.replace(month=month)
+            dated = replace(item, analysis=replace(item.analysis, capture=Capture(instant, "filename")))
+            cfg = replace(self.cfg, dated_directory="{YYYY}/{MMM}", dated_stem="IMG_{DD}_{hh}{mm}{ss}")
+            self.assertEqual(naming.destination(cfg, dated, 2026)[1],
+                             Path(f"2026/{label}/IMG_01_030405.jpg"))
+        cfg = replace(self.cfg, dated_directory=".", dated_stem="flat")
+        self.assertEqual(naming.destination(cfg, item, 2026)[1], Path("flat.jpg"))
+        with self.assertRaises(database.StateError):
+            naming.destination(replace(cfg, dated_directory="personal/private"), item, 2026)
+
+    def test_custom_path_limits_and_symlink(self):
+        item = self.finding("u/all/test.jpg")
+        root = self.cfg.archive
+        (root / "Jan").symlink_to(self.root)
+        cfg = replace(self.cfg, dated_directory="{MMM}")
+        _, relative = naming.destination(cfg, item, 2026)
+        with self.assertRaises(OSError):
+            naming.available(root, relative, set())
+        limit = os.pathconf(root, "PC_NAME_MAX")
+        cfg = replace(cfg, dated_directory=".", dated_stem="x" * (limit - 4))
+        _, relative = naming.destination(cfg, item, 2026)
+        with self.assertRaisesRegex(database.StateError, "name too long"):
+            naming.available(root, relative, {root / relative})
+        cfg = replace(cfg, dated_directory="/".join(["a"] * (os.pathconf(root, "PC_PATH_MAX") // 2)))
+        with self.assertRaisesRegex(database.StateError, "path too long"):
+            naming.destination(cfg, item, 2026)
+        self.assertEqual((self.cfg.incoming / item.path).read_bytes(), b"x")
+
     def test_undated_and_rejected(self):
         item = self.finding('user/all/theme/Keep.Name.JPG',dated=False)
         self.assertEqual(naming.destination(self.cfg,item,2024)[1],Path('unsorted/2024/Keep.Name.JPG'))

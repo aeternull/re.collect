@@ -251,6 +251,49 @@ class RunTests(unittest.TestCase):
             self.assertEqual(hidden.read_bytes(), DATA)
             self.assertFalse(any(cfg.rejected.iterdir()))
 
+    def test_collision_suffix_cannot_take_another_category_namespace(self):
+        for other in ("photo_001.jpg", "photo_001.jpg/nested"):
+            with self.subTest(other=other), fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+                with cfg.source.open("a") as stream:
+                    stream.write(f'\n[categories.other]\ndestination="{other}"\n'
+                                 '[naming]\ndated_directory="."\ndated_stem="photo"\n')
+                original = cfg.archive / "photo.jpg"
+                original.write_bytes(b"existing")
+                source = cfg.incoming / SOURCE
+                source.write_bytes(DATA)
+                out = StringIO()
+                with redirect_stdout(out), redirect_stderr(StringIO()):
+                    code = main(["run", "--dry-run", "--json", "--config", str(cfg.source)])
+                self.assertEqual(code, 1)
+                self.assertIn("category layout", json.loads(out.getvalue())["files"][0]["reason"])
+                self.assertEqual(source.read_bytes(), DATA)
+                result, log = self.invoke(cfg, 1)
+                self.assertIn("category layout", log)
+                self.assertEqual(original.read_bytes(), b"existing")
+                self.assertEqual(list(cfg.archive.iterdir()), [original])
+                self.assertEqual(claims(cfg)[0].read_bytes(), DATA)
+
+    def test_custom_layout_preview_import_and_historical_duplicate(self):
+        with fresh() as cfg, patch("re_collect.scanner.extract", jpeg):
+            with cfg.source.open("a") as stream:
+                stream.write('\n[naming]\ndated_directory="{MMM}"\ndated_stem="photo"\n')
+            source = cfg.incoming / SOURCE
+            source.write_bytes(DATA)
+            source.with_name("z.jpg").write_bytes(b"new")
+            (cfg.archive / "historical.jpg").write_bytes(DATA)
+            folder = cfg.archive / "Jan"
+            folder.mkdir()
+            (folder / "photo.jpg").write_bytes(b"keep")
+            out = StringIO()
+            with redirect_stdout(out), redirect_stderr(StringIO()):
+                self.assertEqual(main(["run", "--dry-run", "--json", "--config", str(cfg.source)]), 0)
+            targets = [Path(row["destination"]) for row in json.loads(out.getvalue())["files"]]
+            self.assertEqual(targets, [cfg.archive / "historical.jpg", folder / "photo_001.jpg"])
+            result, _ = self.invoke(cfg)
+            self.assertEqual(result["counts"], {"duplicate": 1, "imported": 1})
+            self.assertEqual([cfg.archive / row["destination"] for row in result["files"]], targets)
+            self.assertEqual((folder / "photo.jpg").read_bytes(), b"keep")
+
     def test_idle_first_and_repeat_then_first_ready(self):
         with fresh() as cfg:
             (cfg.archive / "old.jpg").write_bytes(DATA)
