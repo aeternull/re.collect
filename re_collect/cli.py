@@ -95,7 +95,7 @@ def _state_command(cfg, options, logger, stop) -> int:
             ensure_directory(cfg.logging.error_file.parent)
             with persistent(logger, cfg.logging):
                 try:
-                    result = archive.reconcile(db, cfg, options.full, check_stop=stop.check)
+                    result = archive.reconcile(db, cfg, options.full, check_stop=stop.check, logger=logger)
                 except (OSError, sqlite3.Error, database.StateError) as exc:
                     logger.error("Reindex failed: %s", exc)
                     raise

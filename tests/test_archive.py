@@ -4,6 +4,7 @@ from datetime import datetime
 import hashlib
 from io import StringIO
 import json
+import logging
 import os
 from pathlib import Path
 import select
@@ -86,6 +87,84 @@ timezone="Europe/Kyiv"
                 db.execute('DELETE FROM archive_files')
         self.assertEqual(self.cli('info')['files'], 4)
         self.assertFalse(any(p.name.startswith('.') for p in self.cfg.archive.rglob('*')))
+
+    def test_index_progress_and_read_budget(self):
+        big = self.file("a.jpg", b"x" * (2 * 1024**2))
+        self.file("b.jpg", b"xyz")
+        self.cli("reindex")
+        self.file("c.jpg", b"new")
+        for args, hashed, planned in (([], 1, 3), ([], 0, 0), (["--full"], 3, big.stat().st_size + 6)):
+            with self.subTest(args=args, hashed=hashed):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err), patch.object(archive.time, "monotonic", return_value=1), patch.object(
+                    archive, "_walk", wraps=archive._walk
+                ) as walks, patch.object(archive, "hash_file", wraps=archive.hash_file) as reads:
+                    code = main(["--config", str(self.config), "--json", "reindex", *args])
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(out.getvalue()), dict(command="reindex", exit_code=0,
+                                  files=3, hashed=hashed, reused=3-hashed))
+                self.assertEqual((walks.call_count, reads.call_count), (2, hashed))
+                lines = err.getvalue().splitlines()
+                self.assertEqual([line.split()[2:4] for line in lines],
+                                 [[phase, event] for phase in ("discovery", "indexing", "validation", "commit")
+                                  for event in ("start", "end")])
+                self.assertIn("files=3/3 (100.0%)", lines[-1])
+                self.assertIn("indexed_size=2.00 MiB/2.00 MiB", lines[-1])
+                fraction = "100.0%" if planned else "n/a"
+                size = "2.00 MiB" if hashed == 3 else f"{planned} B"
+                self.assertIn(f"hash_read={size}/{size} ({fraction})", lines[-1])
+
+    def test_progress_units(self):
+        for power, unit in enumerate(("KiB", "MiB", "GiB", "TiB"), start=1):
+            self.assertEqual(archive._size(1024**power), "1.00 " + unit)
+        self.assertEqual(archive._duration(90061), "25:01:01")
+
+    def test_progress_during_one_large_file(self):
+        self.file("large.mp4", b"x" * (2 * 1024**2))
+        clock = [0]
+        read = os.read
+        def advance(fd, size):
+            block = read(fd, size)
+            if len(block) == 1024**2:
+                clock[0] += 30
+            return block
+        with database.writer(self.cfg) as db, self.assertLogs("index-test", "INFO") as log:
+            with patch.object(archive.time, "monotonic", side_effect=lambda: clock[0]), patch("os.read", advance):
+                archive.reconcile(db, self.cfg, logger=logging.getLogger("index-test"))
+        mid = next(line for line in log.output if "indexing progress" in line)
+        self.assertIn("files=0/1 (0.0%) indexed_size=0 B/2.00 MiB", mid)
+        self.assertIn("hash_read=1.00 MiB/2.00 MiB (50.0%)", mid)
+        self.assertIn("speed=34.13 KiB/s phase_eta=00:00:30", mid)
+
+    def test_empty_index_and_log_level(self):
+        original = self.config.read_text()
+        for level in ("INFO", "WARNING"):
+            self.config.write_text(original.replace("[logging]", f'[logging]\nlevel="{level}"', 1))
+            err, out = StringIO(), StringIO()
+            with redirect_stderr(err), redirect_stdout(out):
+                self.assertEqual(main(["--config", str(self.config), "--json", "reindex"]), 0)
+            self.assertEqual(json.loads(out.getvalue())["files"], 0)
+            self.assertEqual("files=0/0 (n/a)" in err.getvalue(), level == "INFO")
+        self.config.write_text(original)
+        self.file("zero.jpg", b"")
+        self.assertEqual(self.cli("reindex")["hashed"], 1)
+
+    def test_failed_commit_never_reports_completion(self):
+        self.file("old.jpg")
+        self.cli("reindex")
+        self.file("new.jpg")
+        with database.writer(self.cfg) as db, self.assertLogs("index-test", "INFO") as log:
+            # SQLite checks a deferred foreign key at COMMIT, after all inserts.
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY)")
+            db.execute("CREATE TEMP TABLE child(id INTEGER REFERENCES parent DEFERRABLE INITIALLY DEFERRED)")
+            db.execute("CREATE TEMP TRIGGER fail_commit AFTER INSERT ON archive_files "
+                       "BEGIN INSERT INTO child VALUES(1); END")
+            with self.assertRaises(sqlite3.IntegrityError):
+                archive.reconcile(db, self.cfg, logger=logging.getLogger("index-test"))
+            self.assertEqual(set(archive.indexed(db)), {Path("old.jpg")})
+        self.assertTrue(any("commit start" in line for line in log.output))
+        self.assertFalse(any("commit end" in line for line in log.output))
 
     def test_stale_entries(self):
         changed = self.file('a.jpg')

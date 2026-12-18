@@ -287,6 +287,33 @@ configuration and storage state together. Restore a verified matching backup
 offline and reconcile outstanding claims before resuming. Never discard a
 pending journal or replace a missing database with an empty file.
 
+### Index progress in the journal
+
+Initial indexing during a live import, `reindex` and `reindex --full` log
+the start and successful end of discovery, indexing, validation and commit
+at INFO. During long phases the next traversal entry, hash block or database
+row emits an update once 30 seconds have elapsed. A blocked filesystem or
+SQLite call can delay it. For system installations use
+`journalctl -f -u re-collect.service -u re-collect-reindex.service`.
+Progress uses stderr and respects the configured console level. With
+`--json`, stdout still contains one final JSON document.
+
+Discovery counts eligible files and their sizes during the existing walk.
+Totals and percentages become available after discovery. `files` counts
+completed files in the current phase. `indexed_size` counts the logical
+size of completed index entries, including reused entries. `hash_read`
+counts bytes actually read for hashing, including the current file, against
+the planned hash workload. Percentages use their respective denominators.
+A zero denominator displays `n/a`.
+
+Sizes and byte rates use binary units (KiB through TiB). ETA uses HH:MM:SS.
+Speed and ETA use elapsed time in the current phase. Indexing uses hash
+bytes per second while hash work remains, and file throughput for reuse.
+Validation and commit use rows or files per second. ETA is unknown during
+discovery and until a rate can be estimated. A completed hash count can
+precede validation and the SQLite transaction. Only the end of commit
+confirms the new index. An interrupted attempt starts afresh on the next run.
+
 ## Live import and recovery
 
 After reviewing the preview and checking storage, start a live batch with

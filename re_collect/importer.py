@@ -130,6 +130,7 @@ class Batch:
     def __init__(self, cfg: Config, logger: logging.Logger, stop: Shutdown):
         self.cfg = cfg
         self.stop = stop
+        self.logger = logger
         self.results = BatchReport(logger)
 
     def process(self, db: database.Connection):
@@ -155,7 +156,7 @@ class Batch:
                 self.results.report(row, item.analysis.status)
                 continue
             if not initialized:
-                archive.reconcile(db, self.cfg, check_stop=self.stop.check)
+                archive.reconcile(db, self.cfg, check_stop=self.stop.check, logger=self.logger)
                 initialized = True
                 self.stop.check()
             try:

@@ -7,7 +7,7 @@ import re
 import os
 from pathlib import Path
 import stat
-from typing import Iterator
+from typing import Callable, Iterator
 
 
 @contextmanager
@@ -102,7 +102,7 @@ def read_regular(path: Path, limit: int = -1) -> bytes:
             os.close(fd)
 
 
-def digest_fd(fd: int) -> bytes:
+def digest_fd(fd: int, on_block: Callable[[int], None] | None = None) -> bytes:
     """Bound verification to the observed size even if another writer appends."""
     os.lseek(fd, 0, os.SEEK_SET)
     left = os.fstat(fd).st_size
@@ -113,6 +113,8 @@ def digest_fd(fd: int) -> bytes:
             raise OSError("File truncated during hashing")
         digest.update(block)
         left -= len(block)
+        if on_block is not None:
+            on_block(len(block))
     if os.read(fd, 1):
         raise OSError("File grew during hashing")
     return digest.digest()

@@ -399,11 +399,14 @@ class RunTests(unittest.TestCase):
                 return original(*args)
 
             with patch.object(archive, "hash_file", interrupt):
-                self.invoke(cfg, 143)
+                _, log = self.invoke(cfg, 143)
+                self.assertNotIn("Index commit end", log)
             with database.readonly(cfg) as db:
                 self.assertFalse(database.statistics(db)["initialized"])
             self.assertEqual(source.read_bytes(), DATA)
-            result, _ = self.invoke(cfg)
+            result, log = self.invoke(cfg)
+            self.assertIn("Index discovery start", log)
+            self.assertIn("Index commit end", log)
             self.assertEqual(result["counts"], {"duplicate": 1})
 
     def test_signal_between_metadata_batches(self):

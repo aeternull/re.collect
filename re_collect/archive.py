@@ -2,11 +2,13 @@
 
 from contextlib import ExitStack
 from dataclasses import astuple, dataclass
+import logging
 import os
 import re
 from pathlib import Path
 import sqlite3
 import stat
+import time
 from typing import Callable, Iterator
 
 from .config import Config, RESERVED
@@ -50,7 +52,7 @@ def fingerprint(path: Path) -> Fingerprint:
     return Fingerprint.from_stat(info)
 
 
-def hash_file(path: Path, expected: Fingerprint, *, incoming: bool = False) -> bytes:
+def hash_file(path: Path, expected: Fingerprint, on_block=None, *, incoming: bool = False) -> bytes:
     """Hash only a pinned regular file and recheck both descriptor and pathname."""
     with directory(path.parent) as parent:
         pin = os.open(path.name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
@@ -60,7 +62,7 @@ def hash_file(path: Path, expected: Fingerprint, *, incoming: bool = False) -> b
                 or (incoming and info.st_nlink != 1)):
             raise StateError(f"File changed before hashing: {path}")
         with open(f"/proc/self/fd/{pin}", "rb") as stream:
-            digest = digest_fd(stream.fileno())
+            digest = digest_fd(stream.fileno(), on_block) if on_block is not None else digest_fd(stream.fileno())
         if Fingerprint.from_stat(os.fstat(pin)) != expected or fingerprint(path) != expected:
             raise StateError(f"File changed during hashing: {path}")
         return digest
@@ -68,7 +70,7 @@ def hash_file(path: Path, expected: Fingerprint, *, incoming: bool = False) -> b
         os.close(pin)
 
 
-def _walk(cfg: Config, staging: list[str] | None = None) -> Iterator[tuple[str, Path, Fingerprint]]:
+def _walk(cfg: Config, staging: list[str] | None = None, *, tick=None) -> Iterator[tuple[str, Path, Fingerprint]]:
     check_mounts(cfg.archive)
     extensions = set(cfg.photo_extensions + cfg.video_extensions)
     pending = []
@@ -95,6 +97,8 @@ def _walk(cfg: Config, staging: list[str] | None = None) -> Iterator[tuple[str, 
                 raise StateError("Repeated archive directory identity")
             visited.add(key)
             for name in sorted(os.listdir(listing), key=os.fsencode):
+                if tick:
+                    tick()
                 if name in RESERVED:
                     continue
                 path = relative / name
@@ -136,48 +140,155 @@ def indexed(db: sqlite3.Connection) -> dict[Path, Entry]:
     return result
 
 
-def build(cfg: Config, old: dict[Path, Entry], *,
-          check_stop: Callable[[], None] | None = None) -> tuple[list[Entry], int]:
-    entries = []
-    hashed = 0
-    for category, path, fp in _walk(cfg):
+def _size(value):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{value:g} B" if unit == "B" else f"{value:.2f} {unit}"
+        value /= 1024
+
+
+def _duration(seconds):
+    hours, remainder = divmod(round(seconds), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02}:{minutes:02}:{seconds:02}"
+
+
+class _IndexProgress:
+    def __init__(self, logger):
+        self.logger = logger
+        self.total = self.total_bytes = self.planned = 0
+        self.indexed_bytes = self.read = 0
+
+    def start(self, phase):
+        self.phase = phase
+        self.files = 0
+        self.started = self.last = time.monotonic()
+        self.emit("start")
+
+    def block(self, size):
+        self.read += size
+        self.emit()
+
+    def emit(self, event="progress"):
+        if self.logger is None:
+            return
+        now = time.monotonic()
+        if event == "progress" and now - self.last < 30:
+            return
+        self.last = now
+        elapsed = now - self.started
+        if self.phase == "discovery":
+            rate = self.total / elapsed if elapsed > 0 else 0
+            self.logger.info("Index discovery %s files_found=%d size_found=%s "
+                             "speed=%.1f files/s phase_eta=%s", event, self.total,
+                             _size(self.total_bytes), rate, "00:00:00" if event == "end" else "unknown")
+            return
+        hashing = (self.phase == "indexing" and self.planned > 0
+                   and (self.read < self.planned or event == "end"))
+        done, total = (self.read, self.planned) if hashing else (self.files, self.total)
+        speed = done / elapsed if elapsed > 0 else 0
+        eta = "00:00:00" if event == "end" else (
+            _duration((total-done)/speed) if speed and done < total else "unknown")
+        file_pct = f"{100*self.files/self.total:.1f}%" if self.total else "n/a"
+        byte_pct = f"{100*self.read/self.planned:.1f}%" if self.planned else "n/a"
+        self.logger.info("Index %s %s files=%d/%d (%s) indexed_size=%s/%s "
+                         "hash_read=%s/%s (%s) speed=%s/s phase_eta=%s",
+                         self.phase, event, self.files, self.total, file_pct,
+                         _size(self.indexed_bytes), _size(self.total_bytes), _size(self.read), _size(self.planned),
+                         byte_pct, _size(speed) if hashing else f"{speed:.1f} files", eta)
+
+
+def _planned_entries(cfg, old, check_stop, tick=None):
+    for category, path, fp in _walk(cfg, tick=tick):
         if check_stop:
             check_stop()
         prior = old.get(path)
         if prior and prior.category == category and prior.fingerprint == fp:
-            entries.append(prior)
+            yield prior
         else:
-            digest = hash_file(cfg.archive / path, fp)
-            entries.append(Entry(category, path, fp, digest))
+            # A real SHA-256 digest is always 32 bytes, even for an empty file.
+            yield Entry(category, path, fp, b"")
+
+
+def _hash_entry(cfg, entry, on_block=None):
+    digest = hash_file(cfg.archive / entry.path, entry.fingerprint, on_block)
+    return Entry(entry.category, entry.path, entry.fingerprint, digest)
+
+
+def build(cfg: Config, old: dict[Path, Entry], *,
+          check_stop: Callable[[], None] | None = None) -> tuple[list[Entry], int]:
+    """Streaming in-memory index for dry-run."""
+    entries = []
+    hashed = 0
+    for entry in _planned_entries(cfg, old, check_stop):
+        if not entry.digest:
+            entry = _hash_entry(cfg, entry)
             hashed += 1
+        entries.append(entry)
     return entries, hashed
 
 
 def reconcile(db: sqlite3.Connection, cfg: Config, full: bool = False, *,
-              check_stop: Callable[[], None] | None = None) -> dict:
+              check_stop: Callable[[], None] | None = None, logger: logging.Logger | None = None) -> dict:
+    progress = _IndexProgress(logger)
+    progress.start("discovery")
     if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
         raise StateError("Database integrity check failed")
-    entries, hashed = build(cfg, {} if full else indexed(db), check_stop=check_stop)
+    entries = []
+    for entry in _planned_entries(cfg, {} if full else indexed(db), check_stop, progress.emit):
+        entries.append(entry)
+        progress.total += 1
+        progress.total_bytes += entry.fingerprint.size
+        if not entry.digest:
+            progress.planned += entry.fingerprint.size
+    progress.emit("end")
+    progress.start("indexing")
+    hashed = 0
+    for i, entry in enumerate(entries):
+        if check_stop:
+            check_stop()
+        if not entry.digest:
+            entries[i] = _hash_entry(cfg, entry, progress.block)
+            hashed += 1
+        progress.files += 1
+        progress.indexed_bytes += entry.fingerprint.size
+        progress.emit()
+    progress.emit("end")
+    progress.start("validation")
     verify_binding(db, cfg)
     # A later subtree may have taken hours to hash. Recheck the entire
     # candidate view before discarding any prior rows.
     expected = {entry.path: (entry.category, entry.fingerprint) for entry in entries}
-    for category, path, fp in _walk(cfg):
+    for category, path, fp in _walk(cfg, tick=progress.emit):
         if check_stop:
             check_stop()
         if expected.pop(path, None) != (category, fp):
             raise StateError(f"Archive changed during indexing: {path}")
+        progress.files += 1
+        progress.emit()
     if expected:
         raise StateError("Files disappeared during indexing")
     if check_stop:
         check_stop()
     db.check_paths(cfg)
+    progress.emit("end")
+    progress.start("commit")
+
+    def records():
+        for entry in entries:
+            if check_stop:
+                check_stop()
+            yield entry.record()
+            progress.files += 1
+            progress.emit()
+
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM archive_files")
         db.executemany("INSERT INTO archive_files VALUES (?,?,?,?,?,?,?,?)",
-                       (entry.record() for entry in entries))
+                       records())
         db.execute("UPDATE settings SET initialized=1")
+    progress.emit("end")
     return {"files": len(entries), "hashed": hashed, "reused": len(entries)-hashed}
 
 
