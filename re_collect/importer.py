@@ -149,7 +149,8 @@ class Batch:
             self.results.diagnose(self.results.files[index])
         self.stop.check()
         initialized, = db.execute("SELECT initialized FROM settings").fetchone()
-        for item in scanner.scan(self.cfg, wait=self.stop.wait, check_stop=self.stop.check):
+        for item in scanner.scan(self.cfg, wait=self.stop.wait, check_stop=self.stop.check,
+                                 on_stale=self.results.stale_upload):
             self.stop.check()
             row = item.report()
             if item.analysis.status not in ("dated", "undated", "rejected"):
@@ -184,6 +185,7 @@ def _locked(cfg, db, batch, logger, command, selected):
     failure = None
     code = 1
     validated = False
+    warning_attempted = False
 
     def stopped():
         return bool(stop.signum)
@@ -194,6 +196,10 @@ def _locked(cfg, db, batch, logger, command, selected):
         if not manual:
             batch.process(db)
         stop.check()
+        if report.stale_reasons:
+            db.check_paths(cfg)
+            warning_attempted = True
+            report.log_stale_uploads(logger)
         hooks.galleries(db, cfg, report, stopped, manual=manual, selected=selected)
     except Stopped:
         pass
@@ -206,6 +212,8 @@ def _locked(cfg, db, batch, logger, command, selected):
             if str(secondary) != failure:
                 failure = f"{failure} (additional failure: {secondary})"
                 console().error("%s", failure)
+    if report.stale_reasons and not warning_attempted:
+        report.log_stale_uploads(console(cfg.logging.level))
     result = report.finish(stop.signum, failure, code)
     result["command"] = command
     if cfg.notifications and validated and not stopped():
@@ -243,8 +251,9 @@ def run(cfg: Config, logger: logging.Logger, *, command="run", selected=None) ->
                 result.update(interrupted=True, incomplete=True, signal=signal.Signals(stop.signum).name)
                 if "error" not in result:
                     result["exit_code"] = 128 + stop.signum
-        if batch.results.counts.keys() - {"ignored", "deferred"}:
-            logger.info("Batch counts: %s", dict(batch.results.counts))
+        logger.info("Batch counts: %s command=%s exit_code=%d hooks=%d warnings=%d",
+                    dict(batch.results.counts), command, result["exit_code"],
+                    len(result["hooks"]), len(result["warnings"]))
         if result["suspended"]:
             logger.warning("Suspended hooks: %s", ", ".join(result["suspended"]))
         return result["exit_code"], result

@@ -112,6 +112,22 @@ class ScannerTests(Incoming):
                 self.assertEqual([f.path for f in found], [visible.relative_to(self.cfg.incoming)])
                 self.assertEqual(self.wait.call_count, int(policy == "stable"))
 
+    def test_stale_age_boundary(self):
+        now = 100 * 10**9
+        for name, age in ((".exact", 3 * 10**9), ("young.partial", 3 * 10**9 - 1),
+                          (".future", -1), ("old.partial", 5 * 10**9)):
+            path = self.folder / name
+            path.touch()
+            os.utime(path, ns=(now-age, now-age))
+        stale = []
+        findings = scan(replace(self.cfg, stale_ignored_age=3), clock=lambda: now,
+                        wait=self.wait, runner=self.runner,
+                        on_stale=lambda reason, age: stale.append((reason, age)))
+        self.assertEqual(findings, [])
+        self.assertCountEqual(stale, [("hidden", 3), ("uploader_temp_pattern", 5)])
+        self.wait.assert_not_called()
+        self.runner.assert_not_called()
+
     def test_age(self):
         path = self.folder/'file'
         path.write_bytes(b'abc')

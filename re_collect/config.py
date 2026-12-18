@@ -76,6 +76,7 @@ class Config:
     normalize_mtime: bool
     photo_extensions: tuple[str, ...]
     video_extensions: tuple[str, ...]
+    stale_ignored_age: int
     uploader_temp_patterns: tuple[str, ...]
     logging: LogSettings
     hooks: tuple[Hook, ...]
@@ -211,7 +212,7 @@ def _parse(source: Path, data: dict) -> Config:
     paths = _table(data.get("paths"), "paths", "incoming archive rejected database")
     media = _table(data.get("import", {}), "import",
                    "timezone readiness min_file_age stability_interval min_year normalize_mtime "
-                   "photo_extensions video_extensions uploader_temp_patterns cleanup_empty_dirs cleanup_empty_dirs_min_age")
+                   "photo_extensions video_extensions uploader_temp_patterns stale_ignored_age cleanup_empty_dirs cleanup_empty_dirs_min_age")
     logs = _table(data.get("logging", {}), "logging", "error_file level max_bytes backup_count")
     hooks = _table(data.get("hooks", {}), "hooks", "post_import post_run timeout retry_delays")
     markers = _table(data.get("storage_identity", {}), "storage_identity", " ".join(ROOTS))
@@ -261,6 +262,7 @@ def _parse(source: Path, data: dict) -> Config:
         source=source, **{key: _absolute(paths.get(key), key) for key in ROOTS},
         database=database, categories=_categories(data.get("categories")),
         storage_identity=markers, timezone=_timezone(media),
+        stale_ignored_age=_integer(media.get("stale_ignored_age", 86400), "stale_ignored_age", 0),
         cleanup_empty_dirs=cleanup,
         cleanup_empty_dirs_min_age=_integer(media.get("cleanup_empty_dirs_min_age", 86400),
                                             "cleanup_empty_dirs_min_age"),

@@ -301,7 +301,7 @@ class RunTests(unittest.TestCase):
                 for _ in range(2):
                     result, log = self.invoke(cfg)
                     self.assertFalse(result["files"])
-                    self.assertNotIn("INFO", log)
+                    self.assertIn("Batch counts:", log)
                 tool.assert_not_called()
                 walk.assert_not_called()
             with database.readonly(cfg) as db:
@@ -477,4 +477,4 @@ class RunTests(unittest.TestCase):
             tool.assert_not_called()
             walk.assert_not_called()
             self.assertEqual(result["counts"], {"deferred": 1, "ignored": 1})
-            self.assertNotIn("INFO", log)
+            self.assertIn("Batch counts:", log)

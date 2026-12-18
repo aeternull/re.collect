@@ -213,7 +213,7 @@ gallery hooks. Cleanup defaults to false. `cleanup_empty_dirs_min_age`
 defaults to 86400 seconds and accepts a positive integer. Enabled cleanup
 also walks incoming on idle runs. A read-only command or manual hook retry
 does not run it. Import errors, outstanding recovery conflicts and shutdown
-skip cleanup. Cleanup alone queues no gallery work or notification.
+skip cleanup. Cleanup alone queues no gallery work. The run still sends its ordinary report.
 
 The importer walks children first and uses directory mtime as the age
 estimate. Removing a child refreshes its parent's mtime. A newly empty
@@ -347,8 +347,7 @@ After reviewing the preview and checking storage, start a live batch with
 same exclusive lock through database setup, logging, recovery, scanning,
 first indexing and all transfers. Even an idle first run can create the
 state directory, persistent lock, database and warning log. With no ready
-files and no recovery work, it skips ExifTool, archive traversal and routine
-INFO messages. Due gallery retries can still run. The first ready file
+files and no recovery work, it skips ExifTool and archive traversal. Every live run logs one INFO summary. Due gallery retries can still run. The first ready file
 triggers initial indexing if necessary.
 
 Recovery runs before discovery. A stable changed claim can require fresh
@@ -685,10 +684,22 @@ count and deadline when recorded), `suspended` IDs and any global error.
 A result of `unconfirmed` means recording the external outcome failed.
 Treat paths and error messages as untrusted and potentially private.
 
-Imports, undated files, duplicates, rejections, completed recoveries,
-operational errors and gallery attempts qualify, including automatic and
-manual retry-only batches. Idle, deferred-only and waiting-only runs are
-silent. Read-only commands, dry-run and reindex never send notifications.
+Every completed live import sends its report, including empty, deferred-only and
+waiting-only runs. Manual hook retry sends a report for attempts or errors.
+External handlers choose which reports to forward and how often.
+
+The top-level `warnings` array is empty or contains an aggregate with
+`code = "stale_ignored_uploads"`, `file_count`, `oldest_age_seconds` and
+`by_reason` counts. In `[import]`, `stale_ignored_age` defaults to 86400
+seconds; set it to zero to disable these warnings. Discovery compares file mtime
+with scan start time, including the threshold itself. It counts regular hidden
+files and visible regular files matching uploader patterns in configured incoming
+categories. Hidden names take precedence over pattern matches. Reserved entries,
+symlinks and contents of excluded directories do not contribute. A file still
+present on a later run can be reported again. Warnings leave file outcomes and
+exit status unchanged.
+
+Read-only commands, dry-run and reindex never send notifications.
 After a global failure delivery requires safe startup and an intact lock
 binding. The importer skips delivery on shutdown or unsafe startup.
 Delivery is best effort. Each notification has its own timeout (default

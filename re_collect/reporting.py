@@ -15,6 +15,17 @@ class BatchReport:
         self.files = []
         self.hooks = []
         self.suspended = []
+        self.stale_reasons = Counter()
+        self.oldest_age = 0
+
+    def stale_upload(self, reason: str, age: int):
+        self.stale_reasons[reason] += 1
+        self.oldest_age = max(self.oldest_age, age)
+
+    def log_stale_uploads(self, logger):
+        if self.stale_reasons:
+            logger.warning("stale_ignored_uploads files=%d oldest_age_seconds=%d by_reason=%s",
+                           sum(self.stale_reasons.values()), self.oldest_age, dict(self.stale_reasons))
 
     def record(self, row: dict, outcome: str):
         row["outcome"] = outcome
@@ -67,6 +78,12 @@ class BatchReport:
         result = {"hooks": self.hooks, "suspended": self.suspended,
                   "counts": self.counts, "files": self.files, "exit_code": code,
                   "interrupted": bool(signum), "incomplete": bool(code)}
+        result["warnings"] = []
+        if self.stale_reasons:
+            result["warnings"].append({"code": "stale_ignored_uploads",
+                                       "file_count": sum(self.stale_reasons.values()),
+                                       "oldest_age_seconds": self.oldest_age,
+                                       "by_reason": dict(self.stale_reasons)})
         if failure is not None:
             result["error"] = failure
         if signum:
@@ -75,7 +92,7 @@ class BatchReport:
         return result
 
     def payload(self, result: dict) -> bytes | None:
-        if (result.get("error") or self.hooks or
+        if (result.get("command") == "run" or result.get("error") or self.hooks or
                 self.counts.keys() - {"ignored", "deferred"}):
             return (json.dumps(result) + "\n").encode("utf-8")
         return None

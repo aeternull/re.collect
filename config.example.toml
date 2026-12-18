@@ -21,6 +21,8 @@ stability_interval = 5
 # Incoming discovery skips dot-prefixed names at every level. Optional
 # case-sensitive file basename patterns include "*.part" and "*.partial".
 uploader_temp_patterns = []
+# Age in seconds for aggregate warnings about ignored uploads. Zero disables them.
+stale_ignored_age = 86400
 # Remove old empty subdirectories under incoming user/category roots after a live run.
 cleanup_empty_dirs = false
 cleanup_empty_dirs_min_age = 86400

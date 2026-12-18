@@ -195,7 +195,7 @@ gallery or update another media catalog. Supply your own script and make it
 safe to retry. Gallery updates have a persistent retry schedule.
 
 Optional `post_run` commands receive a JSON report on standard input for
-eventful runs. External scripts can deliver email, ntfy or Telegram messages.
+every completed live import, including empty runs. External scripts can deliver email, ntfy or Telegram messages.
 Delivery is best effort and independent of gallery retries.
 
 ## Documentation

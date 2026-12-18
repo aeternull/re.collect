@@ -51,7 +51,7 @@ class Finding:
 
 
 def _discover(cfg: Config, now_ns: int, results: dict[Path, Analysis],
-              check_stop: Callable[[], None] | None = None) -> dict[Path, Fingerprint]:
+              check_stop: Callable[[], None] | None = None, on_stale=None) -> dict[Path, Fingerprint]:
     pending = [Path(".")]
     candidates = {}
     seen = set()
@@ -72,25 +72,34 @@ def _discover(cfg: Config, now_ns: int, results: dict[Path, Analysis],
                     names = sorted(os.listdir(listing), key=os.fsencode)
                 finally:
                     os.close(listing)
+                monitor = on_stale is not None and cfg.stale_ignored_age > 0 and len(parent.parts) >= 2
                 for name in names:
                     if name in RESERVED:
                         continue
-                    if name.startswith("."):
+                    hidden = name.startswith(".")
+                    if hidden and not monitor:
                         continue
                     relative = parent / name
                     try:
                         entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
                     except OSError as exc:
+                        if hidden:
+                            continue  # Best-effort observation of an excluded entry.
                         results[relative] = Analysis("error", str(exc))
+                        continue
+                    regular = stat.S_ISREG(entry.st_mode)
+                    if hidden or (regular and len(parent.parts) >= 2 and
+                                  any(fnmatchcase(name, glob) for glob in cfg.uploader_temp_patterns)):
+                        age = (now_ns - entry.st_mtime_ns) // 10**9
+                        if monitor and regular and age >= cfg.stale_ignored_age:
+                            on_stale("hidden" if hidden else "uploader_temp_pattern", age)
                         continue
                     if stat.S_ISDIR(entry.st_mode):
                         if len(parent.parts) == 1 and name not in cfg.categories:
                             results[relative] = Analysis("ignored", "Unknown category")
                         else:
                             pending.append(relative)
-                    elif len(parent.parts) >= 2 and stat.S_ISREG(entry.st_mode):
-                        if any(fnmatchcase(name, glob) for glob in cfg.uploader_temp_patterns):
-                            continue
+                    elif len(parent.parts) >= 2 and regular:
                         if entry.st_nlink != 1:
                             results[relative] = Analysis("deferred", "Multiple hard links")
                         elif cfg.readiness == "stable" and now_ns - entry.st_mtime_ns < cfg.min_file_age * 10**9:
@@ -155,7 +164,7 @@ def _order(path: Path) -> tuple[bytes, bytes]:
 
 
 def scan(cfg: Config, *, clock=time.time_ns, wait=time.sleep, runner=run_exiftool,
-         check_stop: Callable[[], None] | None = None) -> list[Finding]:
+         check_stop: Callable[[], None] | None = None, on_stale=None) -> list[Finding]:
     try:
         check_mounts(cfg.incoming)
     except OSError as exc:
@@ -170,7 +179,7 @@ def scan(cfg: Config, *, clock=time.time_ns, wait=time.sleep, runner=run_exiftoo
             return [Finding(Path("."), Analysis("error", str(exc)))]
     results = {}
     start = clock()
-    candidates = _discover(cfg, start, results, check_stop)
+    candidates = _discover(cfg, start, results, check_stop, on_stale)
     if candidates:
         if cfg.readiness == "stable":
             wait(cfg.stability_interval)

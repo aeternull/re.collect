@@ -118,9 +118,9 @@ class HookTests(unittest.TestCase):
                     self.assertEqual(json.loads(log.read_text().splitlines()[-1]), result)
                 now += delay
                 with patch("re_collect.hooks.time.time", return_value=now - 1):
-                    before = log.read_bytes()
-                    self.assertFalse(self.invoke(cfg)[0]["hooks"])
-                    self.assertEqual(log.read_bytes(), before)
+                    idle, _ = self.invoke(cfg)
+                    self.assertFalse(idle["hooks"])
+                    self.assertEqual(json.loads(log.read_text().splitlines()[-1]), idle)
                     if i == 1:
                         (cfg.incoming / SOURCE).write_bytes(b"new")
                         self.assertFalse(self.invoke(cfg)[0]["hooks"])
@@ -212,6 +212,58 @@ class HookTests(unittest.TestCase):
             self.assertEqual(result["counts"], {"error": 1})
             self.assertEqual(json.loads(log.read_text().splitlines()[-1]), result)
 
+    def test_stale_warnings_and_idle_delivery(self):
+        with fresh() as cfg:
+            payload = cfg.source.parent / "reports"
+            configure(cfg, notify=[("capture", capture(payload))])
+            cfg.source.write_text(cfg.source.read_text().replace("[import]",
+                '[import]\nuploader_temp_patterns=["*.part"]'))
+            folder = (cfg.incoming / SOURCE).parent
+            for name in (".old.part", "old.part", "fresh.part", ".blocked/nested", ".re_collect.identity"):
+                path = folder / name
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+                if name != "fresh.part":
+                    os.utime(path, (1, 1))
+            (folder / ".link").symlink_to(folder / "old.part")
+            for enabled in (True, False):
+                if not enabled:
+                    cfg.source.write_text(cfg.source.read_text().replace("[import]", "[import]\nstale_ignored_age=0"))
+                report, log = self.invoke(cfg)
+                self.assertEqual(json.loads(payload.read_text().splitlines()[-1]), report)
+                self.assertEqual(report["counts"], {})
+                self.assertFalse(report["incomplete"])
+                self.assertIn("Batch counts:", log)
+                if enabled:
+                    message = next(line.split("WARNING: ", 1)[1] for line in log.splitlines()
+                                   if "WARNING: stale_ignored_uploads" in line)
+                    self.assertEqual(log.count("WARNING: stale_ignored_uploads"), 1)
+                    self.assertIn("WARNING " + message, cfg.logging.error_file.read_text())
+                    warning, = report["warnings"]
+                    self.assertEqual(warning["code"], "stale_ignored_uploads")
+                    self.assertEqual(warning["file_count"], 2)
+                    self.assertEqual(warning["by_reason"], {"hidden": 1, "uploader_temp_pattern": 1})
+                    self.assertGreaterEqual(warning["oldest_age_seconds"], 86400)
+                else:
+                    self.assertEqual(report["warnings"], [])
+            self.assertEqual(len(payload.read_text().splitlines()), 2)
+            self.assertEqual(cfg.logging.error_file.read_text().count("WARNING stale_ignored_uploads"), 1)
+
+    def test_stale_warning_after_global_failure_uses_only_stderr(self):
+        with fresh() as cfg:
+            cfg.source.write_text(cfg.source.read_text().replace(
+                "[import]", "[import]\ncleanup_empty_dirs=true"))
+            path = (cfg.incoming / SOURCE).with_name(".old")
+            path.touch()
+            os.utime(path, (1, 1))
+            with patch("re_collect.importer._cleanup_empty_dirs", side_effect=OSError("storage failed")):
+                report, log = self.invoke(cfg, code=1)
+            self.assertEqual(report["warnings"][0]["file_count"], 1)
+            self.assertEqual(log.count("WARNING: stale_ignored_uploads"), 1)
+            persistent = cfg.logging.error_file.read_text()
+            self.assertIn("storage failed", persistent)
+            self.assertNotIn("stale_ignored_uploads", persistent)
+
     def test_no_events_or_read_only(self):
         with fresh() as cfg:
             log = cfg.source.parent / "notify"
@@ -227,10 +279,10 @@ class HookTests(unittest.TestCase):
                 self.invoke(cfg, *args)
             cfg.source.write_text(cfg.source.read_text().replace('readiness="atomic"', 'min_file_age=3600'))
             self.invoke(cfg)
-            self.assertFalse(log.exists())
+            self.assertEqual(log.read_text(), "xx")
             with database.writer(cfg):
                 self.invoke(cfg, "hooks", "retry", code=3)
-            self.assertFalse(log.exists())
+            self.assertEqual(log.read_text(), "xx")
 
     def test_failed_notification_timeout_and_closed_pipe(self):
         with fresh() as cfg:
