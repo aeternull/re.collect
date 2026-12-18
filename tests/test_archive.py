@@ -205,7 +205,7 @@ timezone="Europe/Kyiv"
             self.assertEqual(db.execute('PRAGMA synchronous').fetchone()[0],3)
             self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0],'delete')
             db.execute("INSERT INTO hook_state(id,fingerprint,pending) VALUES ('h','fp',3)")
-            db.execute("INSERT INTO recovery_intents VALUES ('x','CLAIMED',x'AB')")
+            db.execute("INSERT INTO recovery_intents VALUES ('x','CLAIMED',?)", (b'{"uncertain":""}',))
             with patch('re_collect.archive.hash_file',side_effect=OSError('I/O')):
                 with self.assertRaises(OSError):
                     archive.reconcile(db,self.cfg)
@@ -217,7 +217,7 @@ timezone="Europe/Kyiv"
             archive.reconcile(db,self.cfg)
             archive.reconcile(db,self.cfg,True)
             self.assertEqual(db.execute('SELECT pending FROM hook_state').fetchone(),(3,))
-            self.assertEqual(db.execute('SELECT payload FROM recovery_intents').fetchone(),(b'\xab',))
+            self.assertEqual(db.execute('SELECT payload FROM recovery_intents').fetchone(),(b'{"uncertain":""}',))
 
     def test_failed_initial_scan(self):
         self.file('a.jpg')

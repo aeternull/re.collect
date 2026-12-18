@@ -283,7 +283,7 @@ Custom output names do not extend the filename timestamp parser.
   view when needed. It simulates earlier batch decisions, reserves collision
   names in memory and never creates destination directories. Plans are advisory.
   Publication requires an atomic no-replace operation and fresh checks.
-- Dated names use `YYYY/MM/YYYY-MM-DD_HH-MM-SS.ext` in the archive timezone.
+- By default, dated names use `YYYY/MM/YYYY-MM-DD_HH-MM-SS.ext` in the archive timezone.
   Undated files retain their names except necessary extension corrections
   under `unsorted/<current year>`. Rejected names retain the user, category
   and relative path. Collisions add `_001`, `_002`, ... before the last suffix.
@@ -507,6 +507,7 @@ SELECT id, fingerprint, pending, completed FROM hook_state;
    a changed publication, a lost claim or an older incomplete intent requires
    explicit reconciliation. Never infer ownership from a name or digest alone.
 5. For an `uncertain` incident, stop even if subsequent reads succeed.
+   Both reindex modes refuse to update the index while the incident remains recorded.
    Diagnose and repair the backing storage. Verify a known-good independent
    copy or restore from a verified consistent snapshot. If the source was
    already removed, secure the destination and consult backups. If SQLite
@@ -867,8 +868,8 @@ during an interrupted upgrade. Repeat installation before restarting any
 service. Keep jobs stopped until the entire upgrade has completed.
 The installer and uninstaller take nonblocking exclusive locks on any
 existing default and configured database locks without creating missing
-ones. A busy writer stops maintenance. An invalid configuration can hide
-a custom database. Other explicit configurations and writers starting
+ones. Maintenance stops before writes if a writer is busy or if the existing
+configuration cannot identify the database lock. Other explicit configurations and writers starting
 before the first lock exists require administrative coordination.
 Use the original user configuration and data prefixes.
 Preserve local changes separately in systemd drop-ins. The installer refuses

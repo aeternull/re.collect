@@ -22,6 +22,7 @@ from re_collect import __version__, database, locking
 
 
 REPO = Path(__file__).resolve().parents[1]
+CONFIG = b"[paths]\n# preserved user configuration\n"
 ACCOUNT = pwd.getpwuid(os.getuid()).pw_name
 
 
@@ -119,6 +120,7 @@ class DeploymentTests(unittest.TestCase):
         for path in files:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(DATA)
+        self.config.write_bytes(CONFIG)
         def snapshot():
             return [(p.read_bytes(), p.stat().st_ino, p.stat().st_mode, p.stat().st_mtime_ns)
                     for p in files]
@@ -142,7 +144,7 @@ class DeploymentTests(unittest.TestCase):
         sample = config.with_name("config.example.toml").read_text()
         self.assertNotIn("/var/lib/", sample)
         self.assertNotIn("/var/log/", sample)
-        config.write_bytes(DATA)
+        config.write_bytes(CONFIG)
         self.assertTrue((self.root / "custom/data/re-collect").is_dir())
         self.assertTrue((self.root / "custom/logs/re-collect").is_dir())
         retained = [self.root / name for name in (
@@ -157,7 +159,21 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual([path.stat().st_ino for path in retained], inodes)
         self.assertTrue(all(path.read_bytes() == DATA for path in retained))
         self.assertFalse(binary.exists())
-        self.assertEqual(config.read_bytes(), DATA)
+        self.assertEqual(config.read_bytes(), CONFIG)
+
+    def test_maintenance_refuses_unidentifiable_writer_before_writes(self):
+        self.invoke()
+        manifest = self.root / "usr/local/libexec/re-collect/installation.json"
+        for raw in (b"", b"bad toml", b"\xff", b"paths=3", b"[paths]\ndatabase=2",
+                    b'[paths]\ndatabase="relative/db"', b'[paths]\ndatabase="/"', b'[paths]\ndatabase="///data/index"'):
+            self.config.write_bytes(raw)
+            for remove in (False, True):
+                with self.subTest(raw=raw, remove=remove):
+                    before = [(p.stat().st_ino, p.read_bytes()) for p in (manifest, self.cli)]
+                    self.invoke(remove=remove, fail=True)
+                    self.assertEqual(before, [(p.stat().st_ino, p.read_bytes())
+                                              for p in (manifest, self.cli)])
+                    self.assertEqual(self.config.read_bytes(), raw)
 
     def test_xdg_fallback(self):
         self.env.update(XDG_CONFIG_HOME="", XDG_DATA_HOME="relative", XDG_STATE_HOME="")
@@ -205,15 +221,15 @@ class DeploymentTests(unittest.TestCase):
         for name in ("install.sh", "config.example.toml"):
             shutil.copy2(REPO / name, source / name)
         self.invoke()
-        self.config.write_bytes(DATA)
+        self.config.write_bytes(CONFIG)
         (source / "re_collect/__init__.py").write_text('__version__ = "0.1.1-test"\n')
         for _ in range(2):
             subprocess.run([source / "install.sh", "--system", "--destdir", self.root],
                            env=self.env, check=True, capture_output=True, timeout=scaled(20))
             self.assertIn(b"0.1.1-test", subprocess.check_output([self.cli, "--version"], timeout=scaled(10)))
-            self.assertEqual(self.config.read_bytes(), DATA)
+            self.assertEqual(self.config.read_bytes(), CONFIG)
         self.invoke(remove=True)
-        self.assertEqual(self.config.read_bytes(), DATA)
+        self.assertEqual(self.config.read_bytes(), CONFIG)
 
     def test_weekly_busy_retry_only(self):
         seen = self.tmp / "seen"

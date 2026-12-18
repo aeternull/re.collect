@@ -271,6 +271,37 @@ class HardeningTests(unittest.TestCase):
                 self.assertEqual(final, cfg.archive / (TARGET if legacy else Path("Jan/saved.jpg")))
                 self.assertEqual(final.read_bytes(), b"changed")
 
+    def test_legacy_recorded_replay_preserves_hook_generation(self):
+        for state in ("RECORDED", "SOURCE_REMOVED"):
+            with self.subTest(state=state), sandbox() as cfg:
+                stop_at(cfg, state)
+                saved = intent(cfg)
+                del saved["dated_directory"], saved["dated_stem"]
+                with database.writer(cfg) as db:
+                    db.execute("UPDATE recovery_intents SET payload=?", (json.dumps(saved).encode(),))
+                    hooks = db.execute("SELECT * FROM hook_state").fetchall()
+                self.assertTrue(hooks)
+                self.assertEqual(recover(cfg), [cfg.archive / TARGET])
+                self.assertEqual(recover(cfg), [])
+                self.assertEqual((cfg.archive / TARGET).read_bytes(), DATA)
+                with database.readonly(cfg) as db:
+                    self.assertEqual(db.execute("SELECT * FROM hook_state").fetchall(), hooks)
+
+    def test_reindex_preserves_evidence_during_durability_incident(self):
+        with sandbox() as cfg:
+            stop_at(cfg, "RECORDED")
+            saved = intent(cfg)
+            saved["uncertain"] = "device failure"
+            with database.writer(cfg) as db:
+                db.execute("UPDATE recovery_intents SET payload=?", (json.dumps(saved).encode(),))
+                before = list(db.iterdump())
+                for full in (False, True):
+                    with self.subTest(full=full), patch.object(archive, "_planned_entries") as walk:
+                        with self.assertRaisesRegex(database.StateError, "Uncertain durability"):
+                            archive.reconcile(db, cfg, full)
+                        walk.assert_not_called()
+                        self.assertEqual(list(db.iterdump()), before)
+
     def test_reanalyze_after_restart(self):
         for event in ("renamed", "CLAIMED", "PLANNED", "STAGED"):
             with self.subTest(event=event), sandbox() as cfg:

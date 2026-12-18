@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import astuple, dataclass
+import json
 import logging
 import os
 import re
@@ -234,6 +235,15 @@ def reconcile(db: sqlite3.Connection, cfg: Config, full: bool = False, *,
     progress.start("discovery")
     if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
         raise StateError("Database integrity check failed")
+    for (payload,) in db.execute("SELECT payload FROM recovery_intents"):
+        try:
+            evidence = json.loads(payload)
+        except (ValueError, TypeError) as exc:
+            raise StateError("Invalid recovery evidence") from exc
+        if not isinstance(evidence, dict):
+            raise StateError("Invalid recovery evidence")
+        if evidence.get("uncertain"):
+            raise StateError("Uncertain durability: offline reconciliation required")
     entries = []
     for entry in _planned_entries(cfg, {} if full else indexed(db), check_stop, progress.emit):
         entries.append(entry)

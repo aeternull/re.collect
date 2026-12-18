@@ -145,13 +145,16 @@ def guard_writer(stack, staged, config, state):
     raw = existing(staged(config / "config.toml"))
     if raw is not None:
         try:
-            paths = tomllib.loads(raw.decode("utf-8")).get("paths", {})
-        except ValueError:
-            print("Invalid config. Checking default lock only. Verify custom writers are stopped.",
-                  file=sys.stderr)
-        else:
-            if isinstance(paths, dict) and isinstance(paths.get("database"), str):
-                directories.add(absolute(paths["database"]).parent)
+            paths = tomllib.loads(raw.decode("utf-8")).get("paths")
+        except ValueError as exc:
+            raise ValueError("Cannot identify writer lock: invalid configuration") from exc
+        require(isinstance(paths, dict), "Cannot identify writer lock: invalid paths table")
+        if "database" in paths:
+            name = paths["database"]
+            require(isinstance(name, str) and "\x00" not in name and not name.startswith("//")
+                    and Path(name).name,
+                    "Cannot identify writer lock: invalid database path")
+            directories.add(absolute(name).parent)
     for folder in sorted(directories):
         lock = staged(folder / "import.lock")
         check_dirs(lock.parent)

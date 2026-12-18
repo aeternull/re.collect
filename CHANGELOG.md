@@ -1,5 +1,12 @@
 # re.collect changelog
 
+## Unreleased
+
+- Ignore hidden incoming entries and optionally remove aged empty upload subdirectories.
+- Report archive indexing progress and support configurable dated archive paths for new imports.
+- Report stale ignored uploads in aggregate. Configured post-run handlers receive JSON after every safely completed live import, including empty runs.
+- Restore late-stage legacy recovery, block reindex during unresolved durability incidents and stop deployment maintenance when the writer lock cannot be identified.
+
 ## 0.2.0
 
 - Standardize system and XDG directories, systemd units and internal storage markers while retaining the `re.collect` CLI.

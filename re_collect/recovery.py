@@ -57,13 +57,20 @@ class Intent:
     cancelling: bool = False
     analysis: dict = field(default_factory=dict)
 
-    @classmethod
-    def from_payload(cls, data):
+    @staticmethod
+    def normalized_payload(data):
         values = json.loads(data)
         require(isinstance(values, dict), "Invalid recovery payload")
         require(("dated_directory" in values) == ("dated_stem" in values),
                 "Incomplete recovery naming policy")
-        return cls(**values)
+        values.setdefault("dated_directory", DEFAULT_DIRECTORY)
+        values.setdefault("dated_stem", DEFAULT_STEM)
+        values.setdefault("duplicate_links", None)
+        return values
+
+    @classmethod
+    def from_payload(cls, data):
+        return cls(**cls.normalized_payload(data))
 
     @property
     def category(self) -> str:
@@ -574,9 +581,7 @@ class Transfer:
         row = self.db.execute("SELECT state,payload FROM recovery_intents WHERE id=?",
                               (op.id,)).fetchone()
         require(row is not None and row[0] == op.state, "Missing durable recording")
-        recorded = json.loads(row[1])
-        # Older intents have no duplicate link baseline and require fresh replay hashes.
-        recorded.setdefault("duplicate_links", None)
+        recorded = Intent.normalized_payload(row[1])
         require(recorded == asdict(op), "Inconsistent durable recording")
         if op.kind != "archive":
             return

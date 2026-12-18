@@ -1,5 +1,13 @@
 # re.collect release notes
 
+## Unreleased
+
+Configured `post_run` commands now receive the JSON report after every safely completed live import, including empty and deferred-only runs. Apply notification filtering and rate limiting in the external handler. Reports can include aggregate warnings for stale ignored uploads.
+
+Hidden incoming entries are left untouched. Empty upload subdirectory cleanup is opt-in. Dated archive directory and filename templates apply to new imports. Reindex reports phase progress through the logger.
+
+Recovery accepts historical naming defaults for late-stage intents. Both reindex modes stop on recorded durability incidents. Before installation or removal, correct an unreadable or malformed configuration or an invalid database path so the writer lock can be identified.
+
 ## 0.2.0
 
 This update changes installation paths and release packaging. The CLI
