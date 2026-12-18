@@ -847,7 +847,7 @@ the journal for failures before the log becomes available.
 
 ## Upgrades and uninstallation
 
-**Moving from v0.1.0 to v0.2.0 requires a clean reinstall.** The installer
+**Moving from v0.1.0 requires a clean reinstall.** The installer
 refuses incompatible files, units and state in the selected prefixes
 before writing. It provides no automatic migration or aliases. Check
 custom paths and external schedulers separately. With the original
@@ -858,10 +858,11 @@ including the lock and sidecars, logs, media and permissions in a verified
 offline backup. Use the uninstaller that came with the old version.
 A new index cannot reconstruct recovery records or hook history. Never change stored bindings or command fingerprints to force reuse.
 
-**Same-layout updates only.** Stop both timers and wait for active jobs
+**Upgrading from v0.2.0 to v0.3.0 uses the same layout and SQLite schema 1.** Stop both timers and wait for active jobs
 and manual writers to finish.
 Take a consistent [offline backup](#offline-recovery-procedure). Run the
-same installation command from the new trusted checkout. Repeated installs
+same installation command from the verified new source distribution or trusted checkout, using the
+original scope and paths. Repeated installs
 retain the integration settings and handler when omitted. Each managed
 file is replaced atomically. A checksum manifest accepts both versions
 during an interrupted upgrade. Repeat installation before restarting any

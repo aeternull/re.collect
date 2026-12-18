@@ -112,7 +112,8 @@ cli="$HOME/.local/bin/re.collect"
 ```
 
 The installer writes an example configuration and starts no services.
-Moving from v0.1.0 to v0.2.0 requires a clean reinstall. Review
+Upgrading from v0.2.0 uses the existing installation layout. Moving from
+v0.1.0 requires a clean reinstall. Review
 [data preservation and upgrade limits](docs/USER_GUIDE.md#upgrades-and-uninstallation)
 before changing an existing installation.
 

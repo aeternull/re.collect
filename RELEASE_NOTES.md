@@ -1,12 +1,14 @@
 # re.collect release notes
 
-## Unreleased
+## 0.3.0
 
 Configured `post_run` commands now receive the JSON report after every safely completed live import, including empty and deferred-only runs. Apply notification filtering and rate limiting in the external handler. Reports can include aggregate warnings for stale ignored uploads.
 
 Hidden incoming entries are left untouched. Empty upload subdirectory cleanup is opt-in. Dated archive directory and filename templates apply to new imports. Reindex reports phase progress through the logger.
 
 Recovery accepts historical naming defaults for late-stage intents. Both reindex modes stop on recorded durability incidents. Before installation or removal, correct an unreadable or malformed configuration or an invalid database path so the writer lock can be identified.
+
+**Upgrading from v0.2.0.** The installation layout and SQLite schema 1 are unchanged. Stop timers and writers, take a consistent offline backup, then repeat the original installation command in the same scope from the verified v0.3.0 source. Keep the existing configuration, database and lock. See the [upgrade procedure](docs/USER_GUIDE.md#upgrades-and-uninstallation) before restarting jobs.
 
 ## 0.2.0
 

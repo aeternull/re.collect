@@ -1,6 +1,6 @@
 # re.collect changelog
 
-## Unreleased
+## 0.3.0
 
 - Ignore hidden incoming entries and optionally remove aged empty upload subdirectories.
 - Report archive indexing progress and support configurable dated archive paths for new imports.
