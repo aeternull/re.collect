@@ -198,6 +198,8 @@ safe to retry. Gallery updates have a persistent retry schedule.
 Optional `post_run` commands receive a JSON report on standard input for
 every completed live import, including empty runs. External scripts can deliver email, ntfy or Telegram messages.
 Delivery is best effort and independent of gallery retries.
+See [optional hook examples](hooks/README.md) for independent Thumbsup, Piwigo
+and ntfy scripts.
 
 ## Documentation
 

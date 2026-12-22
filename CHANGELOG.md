@@ -1,5 +1,9 @@
 # re.collect changelog
 
+## Unreleased
+
+- Add independently installed gallery and notification hook examples to the source distribution.
+
 ## 0.3.0
 
 - Ignore hidden incoming entries and optionally remove aged empty upload subdirectories.

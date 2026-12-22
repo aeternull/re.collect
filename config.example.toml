@@ -43,22 +43,23 @@ max_bytes = 5242880
 backup_count = 5
 
 # Remove the entire hooks section until the external commands are ready.
+# See hooks/README.md for the optional, manually installed scripts.
 # Service-level OnFailure is configured separately during installation.
 [hooks]
 retry_delays = [300, 900, 1800, 3600, 7200]
 timeout = 300
 [[hooks.post_import]]
 id = "thumbsup"
-command = ["/usr/local/bin/update-thumbsup"]
+command = ["/usr/local/bin/update-thumbsup", "/etc/thumbsup/gallery.json"]
 
 [[hooks.post_import]]
 id = "piwigo"
-command = ["/usr/local/bin/update-piwigo"]
+command = ["/usr/local/bin/update-piwigo", "/etc/re-collect/gallery.ssh", "gallery"]
 
 # Optional. Install a trusted foreground JSON consumer before enabling this entry.
 [[hooks.post_run]]
-id = "notify"
-command = ["/usr/local/bin/re-collect-notify"]
+id = "ntfy"
+command = ["/usr/local/bin/re-collect-notify", "--config", "/etc/re-collect/ntfy.toml"]
 timeout = 60
 
 [naming]

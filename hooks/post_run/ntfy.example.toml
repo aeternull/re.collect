@@ -1,0 +1,7 @@
+# Copy outside the checkout. Use a dedicated write-only publishing account.
+server = "https://ntfy.example.org"
+auth_header = "/etc/re-collect/ntfy.auth"
+
+[topics]
+alice = "alice-media"
+bob = "bob-media"

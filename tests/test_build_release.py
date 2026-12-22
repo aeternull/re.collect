@@ -90,12 +90,20 @@ class InputTests(unittest.TestCase):
                 else:
                     target.unlink(missing_ok=True)
         target.write_bytes((ROOT / "re_collect/cli.py").read_bytes())
-        for name in ("unexpected", "tests/test_extra.py", "docs/secret", "re_collect/extra.py"):
+        for name in ("unexpected", "tests/test_extra.py", "docs/secret", "re_collect/extra.py",
+                     "hooks/post_run/private.toml", "hooks/secret"):
             path = self.root / name
             path.touch()
             with self.assertRaisesRegex(ValueError, "unexpected"):
                 builder.snapshot(self.root)
             path.unlink()
+
+    def test_nested_hook_directory_rejects_links(self):
+        folder = self.root / "hooks/post_run"
+        folder.rename(self.parent / "post_run")
+        folder.symlink_to(self.parent / "post_run")
+        with self.assertRaises((OSError, ValueError)):
+            builder.snapshot(self.root)
 
     def test_unsafe_ancestors_and_destinations(self):
         for out in (self.parent / "x/../release", self.parent / "absent/child"):
@@ -157,6 +165,9 @@ def verify(test, out):
                       docs/USER_GUIDE.md""".split())
     for directory in ("re_collect", "tools", "systemd", "tests"):
         expected.update(str(p.relative_to(ROOT)) for p in (ROOT / directory).iterdir() if p.is_file())
+    expected.update({"hooks/README.md", "hooks/post_import/piwigo.sh",
+                     "hooks/post_import/thumbsup.sh", "hooks/post_run/preview.py",
+                     "hooks/post_run/ntfy.py", "hooks/post_run/ntfy.example.toml"})
     raw = (out / SOURCE).read_bytes()
     test.assertEqual(raw[:10], b"\x1f\x8b\x08\x00" + (946684800).to_bytes(4, "little") + b"\x02\xff")
     tar = gzip.decompress(raw)
@@ -168,7 +179,9 @@ def verify(test, out):
             test.assertEqual(tar[item.offset + 257:item.offset + 265], b"ustar\x0000")
             test.assertEqual((item.uid, item.gid, item.uname, item.gname, item.mtime),
                              (0, 0, "", "", 946684800))
-            executable = name in ("install.sh", "uninstall.sh", "tools/notify_example.py")
+            executable = name in ("install.sh", "uninstall.sh", "hooks/post_import/piwigo.sh",
+                                  "hooks/post_import/thumbsup.sh", "hooks/post_run/preview.py",
+                                  "hooks/post_run/ntfy.py")
             test.assertEqual(item.mode, 0o755 if executable else 0o644)
             content = archive.extractfile(item).read()
             if name == "PKG-INFO":

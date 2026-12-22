@@ -600,6 +600,7 @@ locks, logs or databases. Filesystem reads may update access times.
 ## Hooks
 
 All commands are optional. Remove entries for commands you have not installed.
+See [standalone hook examples](../hooks/README.md) for gallery and notification scripts.
 Use unique case-sensitive IDs across both lists and absolute executable paths.
 The importer passes each argument literally. No shell interpolation occurs.
 
@@ -610,15 +611,15 @@ timeout = 300
 
 [[hooks.post_import]]
 id = "thumbsup"
-command = ["/usr/local/bin/update-thumbsup"]
+command = ["/usr/local/bin/update-thumbsup", "/etc/thumbsup/gallery.json"]
 
 [[hooks.post_import]]
 id = "piwigo"
-command = ["/usr/local/bin/update-piwigo"]
+command = ["/usr/local/bin/update-piwigo", "/etc/re-collect/gallery.ssh", "gallery"]
 
 [[hooks.post_run]]
-id = "notify"
-command = ["/usr/local/bin/re-collect-notify"]
+id = "ntfy"
+command = ["/usr/local/bin/re-collect-notify", "--config", "/etc/re-collect/ntfy.toml"]
 timeout = 60
 ```
 
@@ -708,11 +709,11 @@ Delivery is best effort. Each notification has its own timeout (default
 changing the report, import exit code or gallery scheduling. There is no
 notification queue or automatic retry.
 
-[tools/notify_example.py](../tools/notify_example.py) previews a summary without
+[hooks/post_run/preview.py](../hooks/post_run/preview.py) previews a summary without
 sending anything. To test the consumer with a synthetic report, run
 
 ```sh
-echo '{"command":"run","exit_code":0,"counts":{"imported":2},"hooks":[]}' | python3 tools/notify_example.py
+echo '{"command":"run","exit_code":0,"counts":{"imported":2},"hooks":[]}' | python3 hooks/post_run/preview.py
 ```
 
 Replace the preview output with your own delivery mechanism in a trusted
@@ -987,7 +988,8 @@ For a release, pass the actual tag via `--tag vX.Y.Z`. A GitHub tag ref in
 The offline builder snapshots the exact files listed in `tools/build_release.py`.
 Update the list when project files change. Extra inputs, links and special files
 are rejected. Local development documents, caches, build output and repository
-infrastructure listed as exclusions stay out of both packages. The sdist adds
+infrastructure listed as exclusions stay out of both packages. Optional hook
+examples are included in the sdist only and are not installed automatically. The sdist adds
 PKG-INFO from the wheel metadata. Its sorted USTAR entries use numeric owners
 0/0, empty owner names, modes 0644 or 0755 and timestamp 946684800. Gzip uses
 level 9, the same timestamp and no original filename. Wheel entries use

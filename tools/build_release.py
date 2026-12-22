@@ -25,20 +25,24 @@ ROOT = Path(__file__).absolute().parents[1]
 EPOCH = 946684800
 AT_FDCWD = -100
 RENAME_NOREPLACE = 1
-EXECUTABLES = {"install.sh", "uninstall.sh", "tools/notify_example.py"}
+EXECUTABLES = {"install.sh", "uninstall.sh", "hooks/post_import/piwigo.sh",
+               "hooks/post_import/thumbsup.sh", "hooks/post_run/preview.py", "hooks/post_run/ntfy.py"}
 FILES = {
     "": """LICENSE pyproject.toml MANIFEST.in README.md CHANGELOG.md DEPLOYMENT.md
            RELEASE_NOTES.md config.example.toml install.sh uninstall.sh""",
     "docs": "USER_GUIDE.md",
+    "hooks": "README.md",
+    "hooks/post_import": "piwigo.sh thumbsup.sh",
+    "hooks/post_run": "ntfy.py ntfy.example.toml preview.py",
     "re_collect": """__init__.py __main__.py archive.py cli.py config.py database.py dates.py
                      filesystem.py hooks.py importer.py locking.py logging_setup.py metadata.py
                      naming.py recovery.py reporting.py scanner.py storage.py""",
     "systemd": """job.service.in re-collect-failure@.service.in re-collect-reindex.timer
                   re-collect.timer reindex.sh""",
-    "tools": "build_release.py compatibility_probe.py deploy.py notify_example.py",
+    "tools": "build_release.py compatibility_probe.py deploy.py",
     "tests": """__init__.py ci.py timing.py test_archive.py test_bootstrap.py test_build_release.py
                 test_cli.py test_config.py test_dates.py test_deployment.py test_final_audit.py
-                test_hardening.py test_hooks.py test_importer.py test_read_optimization.py
+                test_hardening.py test_hook_examples.py test_hooks.py test_importer.py test_read_optimization.py
                 test_release.py test_reporting.py test_scanner.py test_storage.py test_timing.py""",
 }
 # Repository infrastructure, local context and regenerated sdist metadata.
@@ -56,21 +60,41 @@ def check_environment():
                          "setuptools 66.1.1 and wheel 0.38.4")
 
 
+def open_folder(root, folder):
+    """Open each allowlisted directory component without following links."""
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        for part in Path(folder).parts:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def snapshot(root):
     """Read each allowed regular file once. Never open devices or follow links."""
     data = {}
     for folder, names in FILES.items():
         path = root / folder
-        fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = open_folder(root, folder)
         try:
             allowed = set(names.split())
             ignored = {"__pycache__"}
             if not folder:
-                ignored |= EXCLUDED | FILES.keys()
+                ignored |= EXCLUDED
+            children = {Path(name).name for name in FILES
+                        if name and Path(name).parent == Path(folder)}
             entries = set(os.listdir(fd))
-            extra = entries - allowed - ignored
+            extra = entries - allowed - ignored - children
             if extra:
                 raise ValueError(f"unexpected input in {path}: {min(extra)!r}")
+            for name in entries & children:
+                if not stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                    raise ValueError(f"unsafe entry: {path / name}")
             for name in entries & ignored:
                 mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
                 if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
